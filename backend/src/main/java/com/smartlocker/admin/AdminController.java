@@ -69,6 +69,15 @@ public class AdminController {
         return ResponseEntity.status(HttpStatus.CREATED).body(adminService.createLocker(admin, request));
     }
 
+    @PatchMapping("/lockers/{lockerId}")
+    public LockerController.LockerView updateLocker(
+            @AuthenticationPrincipal User admin,
+            @PathVariable String lockerId,
+            @Valid @RequestBody AdminDtos.UpdateLockerRequest request
+    ) {
+        return adminService.updateLocker(admin, lockerId, request);
+    }
+
     @PostMapping("/lockers/{lockerId}/compartments")
     public ResponseEntity<LockerController.LockerView> addCompartment(
             @AuthenticationPrincipal User admin,

@@ -1,9 +1,15 @@
 package com.smartlocker.auth;
 
 import com.smartlocker.audit.AuditService;
-import com.smartlocker.mail.EmailService;
+import com.smartlocker.common.AfterCommit;
+import com.smartlocker.common.ForbiddenActionException;
+import com.smartlocker.common.PasswordRules;
+import com.smartlocker.common.PhoneNumbers;
+import com.smartlocker.common.RejectedAttemptException;
+import com.smartlocker.notify.NotificationService;
 import com.smartlocker.security.JwtService;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,47 +27,52 @@ import java.util.Optional;
  * Nghiệp vụ xác thực tài khoản (M1):
  * - Tự đăng ký luôn ép cứng vai trò RECIPIENT
  * - Đăng nhập bằng tên đăng nhập hoặc email, trả về JWT
- * - Quên mật khẩu qua Email (mã 6 số băm SHA-256 + khóa bí mật, hạn 15 phút, dùng 1 lần)
+ * - Quên mật khẩu qua Email (mã 6 số băm SHA-256 + khóa bí mật, hạn 15 phút, dùng 1 lần,
+ *   nhập sai tối đa 5 lần, chỉ mã mới nhất có hiệu lực)
  */
 @Service
 public class AuthService {
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final int MAX_RESET_ATTEMPTS = 5;
 
     private final UserRepository userRepository;
     private final PasswordResetTokenRepository resetTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
-    private final EmailService emailService;
+    private final NotificationService notificationService;
     private final AuditService auditService;
     private final String tokenSecret;
     private final long resetTokenMinutes;
+    private final long resetCooldownSeconds;
 
     public AuthService(
             UserRepository userRepository,
             PasswordResetTokenRepository resetTokenRepository,
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
-            EmailService emailService,
+            NotificationService notificationService,
             AuditService auditService,
             @Value("${app.security.otp-secret}") String tokenSecret,
-            @Value("${app.security.reset-token-minutes:15}") long resetTokenMinutes
+            @Value("${app.security.reset-token-minutes:15}") long resetTokenMinutes,
+            @Value("${app.security.reset-cooldown-seconds:60}") long resetCooldownSeconds
     ) {
         this.userRepository = userRepository;
         this.resetTokenRepository = resetTokenRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
-        this.emailService = emailService;
+        this.notificationService = notificationService;
         this.auditService = auditService;
         this.tokenSecret = tokenSecret;
         this.resetTokenMinutes = resetTokenMinutes;
+        this.resetCooldownSeconds = resetCooldownSeconds;
     }
 
     @Transactional
     public AuthDtos.AuthResponse registerRecipient(AuthDtos.RegisterRequest request) {
         String username = request.username().trim();
         String email = request.email().trim().toLowerCase();
-        String phone = request.phone().trim();
+        String phone = PhoneNumbers.requireValid(request.phone());
 
         if (userRepository.existsByUsernameIgnoreCase(username)) {
             throw new IllegalArgumentException("Tên đăng nhập đã được sử dụng.");
@@ -78,7 +89,7 @@ public class AuthService {
         user.setEmail(email);
         user.setPhone(phone);
         user.setFullName(request.fullName().trim());
-        user.setPasswordHash(passwordEncoder.encode(request.password()));
+        user.setPasswordHash(passwordEncoder.encode(PasswordRules.requireValid(request.password())));
         // Luôn ép cứng vai trò RECIPIENT khi tự đăng ký (chống tự nâng quyền ADMIN/OPERATOR)
         user.setRole(Role.RECIPIENT);
         user.setActive(true);
@@ -90,25 +101,28 @@ public class AuthService {
         return new AuthDtos.AuthResponse(token, AuthDtos.UserProfileResponse.from(saved));
     }
 
-    @Transactional
+    // noRollbackFor: đăng nhập sai vẫn phải lưu được dòng nhật ký LOGIN_FAILED / LOGIN_BLOCKED
+    @Transactional(noRollbackFor = {RejectedAttemptException.class, ForbiddenActionException.class})
     public AuthDtos.AuthResponse login(AuthDtos.LoginRequest request) {
         String identifier = request.identifier().trim();
         Optional<User> userOpt = identifier.contains("@")
                 ? userRepository.findByEmailIgnoreCase(identifier)
                 : userRepository.findByUsernameIgnoreCase(identifier);
 
-        User user = userOpt.orElseThrow(
-                () -> new IllegalArgumentException("Tên đăng nhập hoặc mật khẩu không đúng.")
-        );
+        if (userOpt.isEmpty()) {
+            auditService.record(null, "LOGIN_FAILED", "Đăng nhập bằng tài khoản không tồn tại.");
+            throw new RejectedAttemptException("Tên đăng nhập hoặc mật khẩu không đúng.");
+        }
+        User user = userOpt.get();
 
         if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
             auditService.record(user.getId(), "LOGIN_FAILED", "Đăng nhập sai mật khẩu.");
-            throw new IllegalArgumentException("Tên đăng nhập hoặc mật khẩu không đúng.");
+            throw new RejectedAttemptException("Tên đăng nhập hoặc mật khẩu không đúng.");
         }
 
         if (!user.isActive()) {
             auditService.record(user.getId(), "LOGIN_BLOCKED", "Tài khoản đang bị khóa.");
-            throw new IllegalStateException("Tài khoản của bạn đang bị khóa. Vui lòng liên hệ quản trị viên.");
+            throw new ForbiddenActionException("Tài khoản của bạn đang bị khóa. Vui lòng liên hệ quản trị viên.");
         }
 
         auditService.record(user.getId(), "LOGIN", "Đăng nhập thành công với vai trò " + user.getRole());
@@ -130,50 +144,64 @@ public class AuthService {
         }
 
         User user = userOpt.get();
+        Instant now = Instant.now();
+        List<PasswordResetToken> oldTokens =
+                resetTokenRepository.findByUserIdAndUsedAtIsNullOrderByCreatedAtDesc(user.getId());
+        // Chống spam hộp thư: vừa gửi mã xong thì chưa gửi thêm (trả lời giống hệt để không lộ thông tin)
+        if (!oldTokens.isEmpty()
+                && oldTokens.getFirst().getCreatedAt().plusSeconds(resetCooldownSeconds).isAfter(now)) {
+            return Optional.empty();
+        }
+        // Chỉ mã mới nhất có hiệu lực: hủy các mã cũ chưa dùng
+        oldTokens.forEach(t -> t.setUsedAt(now));
+
         String plainCode = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
 
         PasswordResetToken resetToken = new PasswordResetToken();
         resetToken.setUser(user);
         resetToken.setTokenHash(hashCode(user.getId(), plainCode));
-        resetToken.setExpiresAt(Instant.now().plus(resetTokenMinutes, ChronoUnit.MINUTES));
+        resetToken.setExpiresAt(now.plus(resetTokenMinutes, ChronoUnit.MINUTES));
         resetTokenRepository.save(resetToken);
 
-        String body = "Xin chào " + user.getFullName() + ",\n\n"
-                + "Mã xác nhận đặt lại mật khẩu Smart Locker của bạn là: " + plainCode + "\n"
-                + "Mã có hiệu lực trong " + resetTokenMinutes + " phút và chỉ dùng một lần.\n\n"
-                + "Nếu bạn không yêu cầu thao tác này, vui lòng bỏ qua email này.";
-
-        emailService.sendText(user.getEmail(), "[Smart Locker] Mã đặt lại mật khẩu", body);
-        auditService.record(user.getId(), "PASSWORD_RESET_REQUEST", "Đã gửi mã đặt lại mật khẩu qua Email.");
+        auditService.record(user.getId(), "PASSWORD_RESET_REQUEST", "Yêu cầu mã đặt lại mật khẩu qua Email.");
+        AfterCommit.run(() -> notificationService.sendPasswordResetCode(
+                user.getId(), user.getEmail(), user.getFullName(), plainCode, resetTokenMinutes));
         return Optional.of(plainCode);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = RejectedAttemptException.class)
     public void resetPassword(AuthDtos.ResetPasswordRequest request) {
         String email = request.email().trim().toLowerCase();
         User user = userRepository.findByEmailIgnoreCase(email)
                 .orElseThrow(() -> new IllegalArgumentException("Mã xác nhận không hợp lệ hoặc đã hết hạn."));
 
-        String expectedHash = hashCode(user.getId(), request.code().trim());
         Instant now = Instant.now();
+        // Khóa dòng mã mới nhất để 2 lần nhập cùng lúc vẫn được đếm đủ
+        PasswordResetToken token = resetTokenRepository
+                .findActiveForUpdate(user.getId(), PageRequest.of(0, 1)).stream().findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Mã xác nhận không hợp lệ hoặc đã hết hạn."));
 
-        List<PasswordResetToken> activeTokens =
-                resetTokenRepository.findByUserIdAndUsedAtIsNullOrderByCreatedAtDesc(user.getId());
-
-        PasswordResetToken matched = activeTokens.stream()
-                .filter(t -> t.getTokenHash().equals(expectedHash))
-                .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("Mã xác nhận không đúng."));
-
-        if (matched.getExpiresAt().isBefore(now)) {
+        if (token.getFailedAttempts() >= MAX_RESET_ATTEMPTS) {
+            throw new IllegalArgumentException("Bạn đã nhập sai quá nhiều lần. Vui lòng yêu cầu mã mới.");
+        }
+        if (token.getExpiresAt().isBefore(now)) {
             throw new IllegalArgumentException("Mã xác nhận đã hết hạn. Vui lòng yêu cầu mã mới.");
         }
+        if (!token.getTokenHash().equals(hashCode(user.getId(), request.code().trim()))) {
+            token.setFailedAttempts(token.getFailedAttempts() + 1);
+            resetTokenRepository.save(token);
+            auditService.record(user.getId(), "PASSWORD_RESET_FAILED",
+                    "Nhập sai mã đặt lại mật khẩu (" + token.getFailedAttempts() + "/" + MAX_RESET_ATTEMPTS + ").");
+            throw new RejectedAttemptException("Mã xác nhận không đúng.");
+        }
+
+        String newPasswordHash = passwordEncoder.encode(PasswordRules.requireValid(request.newPassword()));
 
         // Đánh dấu mã đã sử dụng để không thể dùng lại lần thứ 2
-        matched.setUsedAt(now);
-        resetTokenRepository.save(matched);
+        token.setUsedAt(now);
+        resetTokenRepository.save(token);
 
-        user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+        user.setPasswordHash(newPasswordHash);
         userRepository.save(user);
         auditService.record(user.getId(), "PASSWORD_RESET", "Đặt lại mật khẩu thành công.");
     }

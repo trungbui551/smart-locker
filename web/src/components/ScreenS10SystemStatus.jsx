@@ -55,7 +55,10 @@ export default function ScreenS10SystemStatus({
   const expiredOrders = deliveries.filter((d) => d.status === 'EXPIRED');
   const offlineLockers = lockers.filter((l) => l.status === 'OFFLINE');
   const mqttConnected = systemStatus?.mqttConnected ?? false;
-  const backendUp = (systemStatus?.backendStatus || 'UP') === 'UP';
+  // Không có dữ liệu trạng thái nghĩa là đang tải lần đầu hoặc không gọi được Backend, không được coi là "UP"
+  const backendUp = systemStatus?.backendStatus === 'UP';
+  const databaseUp = systemStatus?.databaseStatus === 'UP';
+  const checking = !systemStatus && loading;
 
   return (
     <div className="space-y-5">
@@ -86,7 +89,7 @@ export default function ScreenS10SystemStatus({
             <div className="min-w-0">
               <div className="font-semibold text-white truncate">Backend Spring Boot</div>
               <div className={`font-semibold truncate ${backendUp ? 'text-emerald-400' : 'text-rose-400'}`}>
-                {backendUp ? 'UP (Đang hoạt động)' : 'DOWN'}
+                {backendUp ? 'Đang hoạt động' : checking ? 'Đang kiểm tra...' : 'Không kết nối được'}
               </div>
             </div>
           </div>
@@ -95,8 +98,12 @@ export default function ScreenS10SystemStatus({
             <Database className="w-4 h-4 text-[#FDBA74] shrink-0" aria-hidden="true" />
             <div className="min-w-0">
               <div className="font-semibold text-white truncate">PostgreSQL 16</div>
-              <div className="text-emerald-400 font-semibold truncate">
-                Connected ({totalLockers} tủ · {totalComps} ngăn)
+              <div className={`font-semibold truncate ${databaseUp ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {databaseUp
+                  ? `Đã kết nối (${totalLockers} tủ · ${totalComps} ngăn)`
+                  : checking
+                  ? 'Đang kiểm tra...'
+                  : 'Chưa rõ (mất kết nối Backend)'}
               </div>
             </div>
           </div>
@@ -104,9 +111,15 @@ export default function ScreenS10SystemStatus({
           <div className="bg-[#0B1120] border border-blue-900 rounded-xl p-3 flex items-center gap-2.5">
             <Radio className="w-4 h-4 text-[#FDBA74] shrink-0" aria-hidden="true" />
             <div className="min-w-0">
-              <div className="font-semibold text-white truncate">MQTT Broker (TLS)</div>
+              <div className="font-semibold text-white truncate">MQTT Broker</div>
               <div className={`font-semibold truncate ${mqttConnected ? 'text-emerald-400' : 'text-rose-400'}`}>
-                {mqttConnected ? 'Connected (Đang lắng nghe)' : 'Disconnected (Đang nối lại)'}
+                {mqttConnected
+                  ? 'Đã kết nối (Đang lắng nghe)'
+                  : backendUp
+                  ? 'Mất kết nối (Đang nối lại)'
+                  : checking
+                  ? 'Đang kiểm tra...'
+                  : 'Chưa rõ (mất kết nối Backend)'}
               </div>
             </div>
           </div>
@@ -121,7 +134,7 @@ export default function ScreenS10SystemStatus({
             {onlineCount}/{totalLockers}
           </div>
           <div className={`text-xs font-semibold mt-1 ${offlineLockers.length > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-            {offlineLockers.length > 0 ? `${offlineLockers.length} tủ ngoại tuyến` : '100% Online'}
+            {offlineLockers.length > 0 ? `${offlineLockers.length} tủ ngoại tuyến` : 'Tất cả đang trực tuyến'}
           </div>
         </div>
 
@@ -200,7 +213,7 @@ export default function ScreenS10SystemStatus({
                       <div className="font-bold">
                         {f.lockerId} · Ngăn #{f.number} báo lỗi cửa (FAULT)
                       </div>
-                      <div>Cần kiểm tra cảm biến hoặc khôi phục về FREE tại S11.</div>
+                      <div>Cần kiểm tra cảm biến cửa rồi khôi phục ngăn tại S11.</div>
                     </div>
                   </div>
                   <button
@@ -222,7 +235,7 @@ export default function ScreenS10SystemStatus({
                     <div className="font-bold">
                       Đơn #{o.id} ({o.lockerId} · Ngăn #{o.compartmentNumber}) quá hạn 72 giờ
                     </div>
-                    <div>Người nhận: {o.recipientName} ({o.recipientUsername})</div>
+                    <div>Người nhận: {o.recipientFullName} ({o.recipientUsername})</div>
                   </div>
                   <button
                     type="button"

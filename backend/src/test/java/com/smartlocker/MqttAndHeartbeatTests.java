@@ -91,6 +91,7 @@ class MqttAndHeartbeatTests {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"id\":\"L40\",\"name\":\"Tủ MQTT Test\",\"location\":\"Lab\"}"))
                 .andExpect(status().isCreated());
+        mqttEventHandler.handleHeartbeat("L40");
 
         // 1. Shipper cấp ngăn -> tự động gửi lệnh MQTT cmd/open kèm correlationId
         MvcResult createRes = mockMvc.perform(post("/api/deliveries")
@@ -157,6 +158,7 @@ class MqttAndHeartbeatTests {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"id\":\"L41\",\"name\":\"Tủ Timeout Fault\",\"location\":\"Lab\"}"))
                 .andExpect(status().isCreated());
+        mqttEventHandler.handleHeartbeat("L41");
 
         MvcResult createRes = mockMvc.perform(post("/api/deliveries")
                         .header("Authorization", "Bearer " + courierToken)
@@ -175,8 +177,8 @@ class MqttAndHeartbeatTests {
         createdAtField.set(cmd, Instant.now().minusSeconds(15));
         commandRepository.save(cmd);
 
-        int timedOut = commandService.expireTimedOutCommands();
-        assertThat(timedOut).isGreaterThanOrEqualTo(1);
+        // Không kiểm tra số lệnh trả về vì tác vụ định kỳ chạy nền có thể đã xử lý lệnh này trước
+        commandService.expireTimedOutCommands();
         assertThat(commandRepository.findById(correlationId).orElseThrow().getStatus())
                 .isEqualTo(CommandStatus.TIMED_OUT);
         // Trạng thái đơn KHÔNG bị đổi sang READY
@@ -199,6 +201,7 @@ class MqttAndHeartbeatTests {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"id\":\"L42\",\"name\":\"Tủ Heartbeat\",\"location\":\"Lab\"}"))
                 .andExpect(status().isCreated());
+        mqttEventHandler.handleHeartbeat("L42");
 
         // Đẩy lastHeartbeatAt về 40 giây trước (> 3 * 10s) -> chuyển OFFLINE
         Locker locker = lockerRepository.findById("L42").orElseThrow();
@@ -236,6 +239,7 @@ class MqttAndHeartbeatTests {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"id\":\"L43\",\"name\":\"Tủ Bàn Phím\",\"location\":\"Lab\"}"))
                 .andExpect(status().isCreated());
+        mqttEventHandler.handleHeartbeat("L43");
 
         MvcResult createRes = mockMvc.perform(post("/api/deliveries")
                         .header("Authorization", "Bearer " + courierToken)

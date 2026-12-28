@@ -26,8 +26,7 @@ public final class OtpDtos {
             boolean locked,
             boolean expired,
             boolean used,
-            int resendCount,
-            boolean smsDelivered
+            int resendCount
     ) {
     }
 

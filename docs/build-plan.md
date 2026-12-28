@@ -26,13 +26,13 @@
 | M2 | Tủ, ngăn theo cỡ (Nhỏ/Vừa/Lớn), quản trị Admin & cấp ngăn chống trùng | F2, F7 | ✅ | Đã xong API Admin, cấp ngăn `PESSIMISTIC_WRITE`, 8/8 test xanh |
 | M3 | Mã OTP đa kênh (Web/App + Gmail + SMS trial), cấp lại mã & quá hạn 72h | F3 | ✅ | Đã xong OTP 24h băm/AES-GCM, SMS Twilio/eSMS, khóa 3 lần, 11/11 test xanh |
 | M4 | MQTT phía backend (nhiều tủ, chờ 10s, heartbeat offline, lỗi cửa) | F4, F6 | ✅ | Đã xong Eclipse Paho MQTTv3, timeout 10s, 3 heartbeat offline, 14/14 test xanh |
-| M5 | Tủ mô phỏng ESP32 trên Wokwi (≥ 2 tủ, 6–9 ngăn/tủ) | F5 | ✅ | Đã tạo `firmware/locker-L01` & `locker-L02` (TLS HiveMQ Cloud), chờ bạn chạy tay trên Wokwi |
-| M6 | Web (PWA) cho Người nhận & Shipper — luồng chính end-to-end | F8 | ⬜ | Viết `docs/design-spec.md` trước |
-| M7 | Web (PWA) cho Vận hành, Admin, Trang trạng thái hệ thống & Nhật ký | F6, F7, F8 | ⬜ | Đủ 4 vai trò trên Web |
-| M8 | Triển khai Demo công khai trên Internet (HTTPS + MQTT bảo mật) | Hosting / NFR | ⬜ | Chạy được cả local và online |
-| M9 | Đóng gói ứng dụng Android (Capacitor — Người nhận & Shipper) | F9 (MUST) | ⬜ | Đóng gói từ `web/` ra file `.apk` |
-| M10 | Đóng gói ứng dụng Desktop Windows (Electron — Vận hành & Admin) | F10 (MUST) | ⬜ | Đóng gói từ `web/` ra app Windows |
-| M11 | Nghiệm thu tổng, kiểm thử an toàn & tài liệu nộp | Tất cả MUST | ⬜ | Hoàn thiện `docs/ai-log.md` và hồ sơ bảo vệ |
+| M5 | Tủ mô phỏng ESP32 trên Wokwi (≥ 2 tủ, 6–9 ngăn/tủ) | F5 | ✅ | Đã tạo `firmware/locker-L01` & `locker-L02` (TLS EMQX Cloud), đã chạy trên Wokwi |
+| M6 | Web (PWA) cho Người nhận & Shipper — luồng chính end-to-end | F8 | ✅ | Đã xong S1–S9 nối API thật |
+| M7 | Web (PWA) cho Vận hành, Admin, Trang trạng thái hệ thống & Nhật ký | F6, F7, F8 | ✅ | Đã xong S10–S15 đủ 4 vai trò |
+| M8 | Triển khai Demo công khai trên Internet (HTTPS + MQTT bảo mật) | Hosting / NFR | ✅ | Đã xong Render + Vercel + EMQX Cloud TLS |
+| M9 | Đóng gói ứng dụng Android (Capacitor — Người nhận & Shipper) | F9 (MUST) | ✅ | Đã xong app `.apk` đóng gói từ `web/` |
+| M10 | Đóng gói ứng dụng Desktop Windows (Electron — Vận hành & Admin) | F10 (MUST) | ✅ | Đã xong app `.exe` đóng gói từ `web/` |
+| M11 | Nghiệm thu tổng, kiểm thử an toàn & tài liệu nộp | Tất cả MUST | ✅ | Đã xong, xem `docs/test-acceptance.md` |
 
 ---
 
@@ -261,7 +261,7 @@
 ## ④ Quản trị rủi ro tiến độ (1 người, 1–2 tháng)
 
 - **Nguyên tắc vàng:** Hoàn thành **M0 → M8 trước** để sớm có một hệ thống hoàn chỉnh chạy được từ đầu đến cuối cả local lẫn online (đủ 4 vai trò trên Web + ≥ 2 tủ Wokwi).
-- Khi M0–M8 đã chạy ổn định và API đã khóa chặt, **M9 (Android)** và **M10 (Desktop JavaFX)** chỉ là phần giao diện gọi lại đúng API đã có nên sẽ triển khai rất nhanh và ít lỗi vặt.
+- Khi M0–M8 đã chạy ổn định và API đã khóa chặt, **M9 (Android)** và **M10 (Desktop Electron)** chỉ là phần giao diện gọi lại đúng API đã có nên sẽ triển khai rất nhanh và ít lỗi vặt.
 
 ---
 
@@ -271,3 +271,4 @@
 |---|---|---|---|
 | 2026-11-20 | — | Soạn bộ tài liệu v1 từ repo (chưa có code) | Phỏng vấn làm rõ yêu cầu |
 | 2026-11-20 | — | Cập nhật PRD v2, Tech Spec v2 và Build Plan v2 (12 mốc M0–M11) | Sẵn sàng bắt đầu M0 |
+| 2026-12-27 | — | Rà soát, sửa lỗi và chạy thử lại toàn hệ thống | Kết quả ở `docs/test-acceptance.md` mục 5 |

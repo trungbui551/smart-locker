@@ -10,8 +10,13 @@ Thư mục này chứa sẵn **2 tủ mô phỏng độc lập** (`locker-L01/` 
   - `N1`, `N2` (xanh dương): Ngăn cỡ **Nhỏ** (`SMALL`) — GPIO 13, 12
   - `N3`, `N4` (cam): Ngăn cỡ **Vừa** (`MEDIUM`) — GPIO 14, 27
   - `N5`, `N6` (xanh lá): Ngăn cỡ **Lớn** (`LARGE`) — GPIO 26, 25
-- **Nút bấm xanh lá (`Dong cua` — GPIO 32):** Bấm sau khi bỏ/lấy hàng để đóng chốt Servo, tắt LED và gửi `door_closed`.
+- **Nút bấm xanh lá (`Dong cua` — GPIO 32):** Bấm sau khi bỏ/lấy hàng để tắt LED và gửi `door_closed`. Nhiều ngăn cùng mở thì mỗi lần bấm đóng ngăn mở gần nhất; tất cả đã đóng thì chốt Servo mới về `0°`.
 - **Nút bấm đỏ (`Loi Fault` — GPIO 33):** Bấm để giả lập lỗi cửa (`fault`).
+- **Serial Monitor:** gõ `close` (đóng ngăn mở gần nhất), `close 3` (đóng đúng ngăn 3) hoặc `fault`.
+
+Cửa mở quá 3 phút chưa đóng thì tủ tự báo `fault`; đổi thời gian ở `DOOR_OPEN_ALERT_MS` trong `config.h`. Tủ nhận lệnh tới 9 ngăn, nhưng mạch chỉ có đèn LED cho ngăn 1–6 (ngăn 7–9 hiện trên LCD).
+
+`sketch.ino` của hai tủ giống hệt nhau, chỉ `config.h` khác. Sửa một bên thì chép sang bên kia.
 
 ---
 
@@ -37,6 +42,6 @@ MQTT_TOPIC_PREFIX=sl-trung-9f2a/
 2. Copy nội dung các file trong `firmware/locker-L01/` (`sketch.ino`, `config.h`, `diagram.json`, `libraries.txt`) vào tab 1 — và làm tương tự với `firmware/locker-L02/` cho tab 2.
 3. Trong tab `config.h` trên Wokwi, điền đúng `MQTT_HOST`, `MQTT_USER`, `MQTT_PASS`, `MQTT_TOPIC_PREFIX` giống hệt file `.env` ở Bước 2.
 4. Bấm **Play (▶)** trên cả 2 tab Wokwi:
-   - Thấy Serial Monitor báo `Ket noi MQTT THANH CONG!` và `Gui heartbeat -> OK` mỗi 10 giây.
+   - Thấy Serial Monitor báo `Ket noi MQTT THANH CONG!` và `Gui heartbeat -> OK` mỗi 5 giây.
    - Từ Backend, tạo đơn gửi hàng vào `L01` hoặc `L02` → đèn LED đúng ngăn trên Wokwi sáng ngay lập tức → bấm nút **Xanh lá (Đóng cửa)** → đơn tự chuyển `READY` và sinh mã OTP!
    - Thử bấm nút **Stop (■)** trên Wokwi → sau 30 giây (mất 3 nhịp heartbeat), Backend tự chuyển tủ đó sang `OFFLINE`!

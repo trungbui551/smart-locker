@@ -10,6 +10,7 @@ import com.smartlocker.locker.CompartmentSize;
 import com.smartlocker.locker.Locker;
 import com.smartlocker.locker.LockerRepository;
 import com.smartlocker.locker.LockerStatus;
+import com.smartlocker.mqtt.MqttEventHandler;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -62,6 +63,9 @@ class LockerAndAllocationTests {
     @Autowired
     private LockerRepository lockerRepository;
 
+    @Autowired
+    private MqttEventHandler mqttEventHandler;
+
     @Test
     void adminCanManageLockersAndUsersWhileNonAdminIsForbidden() throws Exception {
         String adminToken = login("admin", "Locker@123");
@@ -109,6 +113,7 @@ class LockerAndAllocationTests {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"id\":\"L10\",\"name\":\"Tủ Test Full\",\"location\":\"Test\"}"))
                 .andExpect(status().isCreated());
+        mqttEventHandler.handleHeartbeat("L10");
 
         String payload = "{\"lockerId\":\"L10\",\"recipientIdentifier\":\"recipient\",\"packageSize\":\"SMALL\"}";
 
@@ -156,6 +161,7 @@ class LockerAndAllocationTests {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"id\":\"L20\",\"name\":\"Tủ Đồng Thời\",\"location\":\"Test\"}"))
                 .andExpect(status().isCreated());
+        mqttEventHandler.handleHeartbeat("L20");
 
         User courier = userRepository.findByUsernameIgnoreCase("courier").orElseThrow();
         DeliveryDtos.CreateDeliveryRequest req =
@@ -204,6 +210,7 @@ class LockerAndAllocationTests {
         String recipientBToken = login("recipient_b", "Password@123");
 
         // Shipper tạo đơn cho "recipient" (Người nhận A)
+        mqttEventHandler.handleHeartbeat("L01");
         MvcResult created = mockMvc.perform(post("/api/deliveries")
                         .header("Authorization", "Bearer " + courierToken)
                         .contentType(MediaType.APPLICATION_JSON)

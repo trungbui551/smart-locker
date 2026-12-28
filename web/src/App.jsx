@@ -34,6 +34,7 @@ import {
 } from './api/client';
 import { ROLE_LABELS } from './data/mockData';
 import { DESIGN_THEMES } from './data/themes';
+import { IS_DESKTOP_APP, IS_MOBILE_APP } from './config';
 import ScreenAuthBundle from './components/ScreenAuthBundle';
 import ScreenS5RecipientOrders from './components/ScreenS5RecipientOrders';
 import ScreenS6OtpPickup from './components/ScreenS6OtpPickup';
@@ -47,10 +48,8 @@ import ScreenS13AuditLog from './components/ScreenS13AuditLog';
 import ScreenS14AdminUsers from './components/ScreenS14AdminUsers';
 import ScreenS15AdminLockers from './components/ScreenS15AdminLockers';
 
-// Chế độ ứng dụng: 'web' (đủ 15 màn hình), 'mobile' (Android Capacitor: S1–S9), 'desktop' (Electron: S1–S4 & S10–S15)
-const APP_MODE = import.meta.env.VITE_APP_MODE || 'web';
-const IS_MOBILE_APP = APP_MODE === 'mobile';
-const IS_DESKTOP_APP = APP_MODE === 'desktop';
+// Các màn hình dữ liệu thay đổi liên tục: tự tải lại ngầm mỗi 5 giây (S10 có bộ đếm riêng)
+const AUTO_REFRESH_MS = 5000;
 
 // Nhóm màn hình theo đúng 5 nhóm trong docs/design-spec.md (đủ 15 màn hình S1–S15 nối API thật)
 const ALL_ROLE_GROUPS = [
@@ -110,7 +109,10 @@ const ALL_ROLE_GROUPS = [
 const ROLE_GROUPS = IS_MOBILE_APP
   ? ALL_ROLE_GROUPS.filter((g) => ['AUTH', 'RECIPIENT', 'COURIER'].includes(g.key))
   : IS_DESKTOP_APP
-  ? ALL_ROLE_GROUPS.filter((g) => ['AUTH', 'OPERATOR', 'ADMIN'].includes(g.key))
+  ? ALL_ROLE_GROUPS.filter((g) => ['AUTH', 'OPERATOR', 'ADMIN'].includes(g.key)).map((g) =>
+      // Tự đăng ký chỉ tạo tài khoản Người nhận, mà tài khoản này không dùng được bản Desktop
+      g.key === 'AUTH' ? { ...g, label: 'Tài khoản', screens: g.screens.filter((s) => s.id !== 'S2') } : g
+    )
   : ALL_ROLE_GROUPS;
 
 function findGroupByScreen(screenId) {
@@ -170,11 +172,27 @@ export default function App() {
   const activeGroup = findGroupByScreen(activeScreen);
   const activeScreenMeta = activeGroup.screens.find((s) => s.id === activeScreen);
 
+  // Kết quả trả về muộn của tài khoản cũ phải bị bỏ qua sau khi đã đổi tài khoản
+  const isStale = (token) => token !== getSavedToken();
+
+  const clearData = useCallback(() => {
+    setDeliveries([]);
+    setLockers([]);
+    setSystemStatus(null);
+    setAuditLogs([]);
+    setAdminUsers([]);
+    setPendingDelivery(null);
+    setSelectedDeliveryId(null);
+    setApiError('');
+  }, []);
+
   const loadLockers = useCallback(async (silent = false) => {
-    if (!getSavedToken()) return;
+    const token = getSavedToken();
+    if (!token) return;
     if (!silent) setLockersLoading(true);
     try {
       const data = await lockerApi.list();
+      if (isStale(token)) return;
       setLockers(Array.isArray(data) ? data : []);
       setApiError('');
     } catch (err) {
@@ -185,15 +203,19 @@ export default function App() {
   }, []);
 
   const loadDeliveries = useCallback(async (silent = false) => {
-    if (!getSavedToken()) return;
+    const token = getSavedToken();
+    if (!token) return;
     if (!silent) setDeliveriesLoading(true);
     try {
       const data = await deliveryApi.myList();
+      if (isStale(token)) return;
       const list = Array.isArray(data) ? data : [];
       setDeliveries(list);
       setSelectedDeliveryId((prev) => {
-        if (prev && list.some((d) => d.id === prev)) return prev;
-        return list.find((d) => d.status === 'READY')?.id || list[0]?.id || null;
+        // Làm mới ngầm: giữ nguyên đơn đang xem. Vừa vào màn hình: ưu tiên đơn đang chờ nhận
+        const current = list.find((d) => d.id === prev);
+        if (current && (silent || current.status === 'READY')) return prev;
+        return (list.find((d) => d.status === 'READY') || current || list[0])?.id || null;
       });
       setApiError('');
     } catch (err) {
@@ -205,7 +227,8 @@ export default function App() {
 
   const loadSystemDashboard = useCallback(
     async (silent = false) => {
-      if (!getSavedToken()) return;
+      const token = getSavedToken();
+      if (!token) return;
       if (!silent) setSystemLoading(true);
       try {
         const [statusData, lockerData, deliveryData] = await Promise.all([
@@ -213,12 +236,16 @@ export default function App() {
           lockerApi.list(),
           deliveryApi.myList(),
         ]);
+        if (isStale(token)) return;
         setSystemStatus(statusData);
         setLockers(Array.isArray(lockerData) ? lockerData : []);
         setDeliveries(Array.isArray(deliveryData) ? deliveryData : []);
         setApiError('');
       } catch (err) {
-        if (!silent) setApiError(err.message);
+        if (isStale(token)) return;
+        // Không giữ số liệu cũ: màn hình trạng thái phải báo ngay khi mất kết nối Backend
+        setSystemStatus(null);
+        setApiError(err.message);
       } finally {
         if (!silent) setSystemLoading(false);
       }
@@ -258,17 +285,12 @@ export default function App() {
   useEffect(() => {
     setUnauthorizedHandler((msg) => {
       setCurrentUser(null);
-      setDeliveries([]);
-      setLockers([]);
-      setSystemStatus(null);
-      setAuditLogs([]);
-      setAdminUsers([]);
-      setPendingDelivery(null);
+      clearData();
       setSessionNotice(msg || 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
       setActiveScreen('S1');
     });
     return () => setUnauthorizedHandler(null);
-  }, []);
+  }, [clearData]);
 
   // Kiểm tra phiên lưu sẵn khi tải lại trang
   useEffect(() => {
@@ -286,7 +308,7 @@ export default function App() {
 
   // Tự tải dữ liệu thật mỗi khi đổi màn hình
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUser) return undefined;
     const role = currentUser.role;
 
     if (['S5', 'S6'].includes(activeScreen) && role === 'RECIPIENT') {
@@ -309,6 +331,22 @@ export default function App() {
     } else if (activeScreen === 'S15' && role === 'ADMIN') {
       loadLockers();
     }
+
+    // Tự làm mới ngầm (không hiện vòng xoay, bỏ qua khi người dùng đang ở tab khác)
+    const refreshers = {
+      S5: [loadDeliveries],
+      S6: [loadDeliveries],
+      S7: [loadLockers],
+      S9: [loadDeliveries],
+      S11: [loadLockers, loadDeliveries],
+      S12: [loadDeliveries],
+      S15: [loadLockers],
+    }[activeScreen];
+    if (!refreshers) return undefined;
+    const timer = setInterval(() => {
+      if (!document.hidden) refreshers.forEach((load) => load(true));
+    }, AUTO_REFRESH_MS);
+    return () => clearInterval(timer);
   }, [
     activeScreen,
     currentUser,
@@ -321,25 +359,22 @@ export default function App() {
 
   const handleAuthSuccess = (token, user) => {
     saveSession(token, user);
+    clearData();
     setCurrentUser(user);
     setSessionNotice('');
-    setApiError('');
-    setPendingDelivery(null);
     setActiveScreen(getDefaultScreenForRole(user.role));
   };
 
   const handleLogout = () => {
     clearSession();
     setCurrentUser(null);
-    setDeliveries([]);
-    setLockers([]);
-    setSystemStatus(null);
-    setAuditLogs([]);
-    setAdminUsers([]);
-    setPendingDelivery(null);
+    clearData();
     setSessionNotice('Bạn đã đăng xuất thành công.');
     setActiveScreen('S1');
   };
+
+  // Hàm cố định (useCallback) để các màn hình con không phải đặt lại bộ đếm mỗi lần App vẽ lại
+  const refreshDeliveriesSilently = useCallback(() => loadDeliveries(true), [loadDeliveries]);
 
   // Kiểm tra phân quyền hiển thị rõ ràng trước khi gọi API
   const isProtectedScreen = !['S1', 'S2', 'S3', 'S4'].includes(activeScreen);
@@ -521,7 +556,7 @@ export default function App() {
             <div className={`${theme.card} p-8 text-center space-y-3`}>
               <h2 className={`text-base font-bold ${theme.heading}`}>Bạn cần đăng nhập để dùng chức năng này</h2>
               <p className={`text-xs ${theme.mutedText}`}>
-                Chọn nhanh một trong 4 tài khoản mẫu (<code>recipient</code>, <code>courier</code>, <code>operator</code>, <code>admin</code>) tại màn hình Đăng nhập.
+                Mỗi nhóm màn hình dành cho một vai trò. Hãy đăng nhập bằng tài khoản phù hợp.
               </p>
               <button
                 type="button"
@@ -551,6 +586,7 @@ export default function App() {
           {/* S1–S4: Tài khoản */}
           {['S1', 'S2', 'S3', 'S4'].includes(activeScreen) && (
             <ScreenAuthBundle
+              key={activeScreen}
               screenId={activeScreen}
               theme={theme}
               currentUser={currentUser}
@@ -581,7 +617,7 @@ export default function App() {
               deliveries={deliveries}
               selectedDeliveryId={selectedDeliveryId}
               onSelectDelivery={setSelectedDeliveryId}
-              onRefreshDeliveries={() => loadDeliveries()}
+              onRefreshDeliveries={refreshDeliveriesSilently}
             />
           )}
 
@@ -603,10 +639,8 @@ export default function App() {
             <ScreenS8ConfirmDropoff
               theme={theme}
               pendingDelivery={pendingDelivery}
-              onCompleted={() => {
-                loadDeliveries(true);
-                loadLockers(true);
-              }}
+              onDeliveryUpdated={setPendingDelivery}
+              onCompleted={refreshDeliveriesSilently}
               onGoToS7={() => {
                 setPendingDelivery(null);
                 setActiveScreen('S7');
@@ -625,6 +659,10 @@ export default function App() {
               loading={deliveriesLoading}
               onRefresh={() => loadDeliveries()}
               onGoToS7={() => setActiveScreen('S7')}
+              onResume={(delivery) => {
+                setPendingDelivery(delivery);
+                setActiveScreen('S8');
+              }}
             />
           )}
 

@@ -1,11 +1,14 @@
 // Lớp gọi REST API thật tới Backend Spring Boot (hỗ trợ đổi địa chỉ Local / Demo công khai)
 
+import { DEMO_SERVER_URL, IS_MOBILE_APP } from '../config';
+
 const STORAGE_TOKEN_KEY = 'smart_locker_jwt';
 const STORAGE_USER_KEY = 'smart_locker_user';
 const STORAGE_API_URL_KEY = 'smart_locker_api_url';
 
-// Mặc định trỏ về cổng 8081 (hoặc biến VITE_API_BASE_URL khi deploy online)
-const DEFAULT_API_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8081';
+// Ưu tiên biến VITE_API_BASE_URL lúc build. Điện thoại không có "localhost" của máy tính nên mặc định dùng máy chủ demo.
+const DEFAULT_API_URL =
+  import.meta.env.VITE_API_BASE_URL || (IS_MOBILE_APP ? DEMO_SERVER_URL : 'http://localhost:8080');
 
 let unauthorizedHandler = null;
 
@@ -51,14 +54,12 @@ export function clearSession() {
  */
 async function request(path, { method = 'GET', body, auth = true } = {}) {
   const headers = {};
+  const token = auth ? getSavedToken() : '';
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
-  if (auth) {
-    const token = getSavedToken();
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
   }
 
   let response;
@@ -85,9 +86,12 @@ async function request(path, { method = 'GET', body, auth = true } = {}) {
   }
 
   if (response.status === 401 && auth) {
-    clearSession();
-    if (unauthorizedHandler) {
-      unauthorizedHandler('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+    // Chỉ đăng xuất khi phiên bị từ chối đúng là phiên đang dùng (tránh yêu cầu cũ trả về muộn đá người vừa đăng nhập)
+    if (token === getSavedToken()) {
+      clearSession();
+      if (unauthorizedHandler) {
+        unauthorizedHandler('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+      }
     }
     throw new Error(data?.message || 'Phiên đăng nhập đã hết hạn.');
   }
@@ -126,6 +130,8 @@ export const deliveryApi = {
     }),
   myList: () => request('/api/deliveries/my'),
   getOne: (id) => request(`/api/deliveries/${id}`),
+  reopen: (id) => request(`/api/deliveries/${id}/reopen`, { method: 'POST' }),
+  cancel: (id) => request(`/api/deliveries/${id}/cancel`, { method: 'POST' }),
   markReady: (id) => request(`/api/deliveries/${id}/ready`, { method: 'POST' }),
   getOtp: (id) => request(`/api/deliveries/${id}/otp`),
   verifyOtp: (id, code) =>
@@ -149,6 +155,8 @@ export const operatorApi = {
       method: 'PATCH',
       body: { status },
     }),
+  retrieveExpired: (deliveryId) =>
+    request(`/api/operator/deliveries/${deliveryId}/retrieve`, { method: 'POST' }),
   auditLogs: () => request('/api/operator/audit-logs'),
 };
 
@@ -160,6 +168,8 @@ export const adminApi = {
   updateUserActive: (id, active) =>
     request(`/api/admin/users/${id}/active`, { method: 'PATCH', body: { active } }),
   createLocker: (payload) => request('/api/admin/lockers', { method: 'POST', body: payload }),
+  updateLocker: (lockerId, payload) =>
+    request(`/api/admin/lockers/${lockerId}`, { method: 'PATCH', body: payload }),
   addCompartment: (lockerId, size) =>
     request(`/api/admin/lockers/${lockerId}/compartments`, { method: 'POST', body: { size } }),
   updateCompartmentSize: (lockerId, number, size) =>

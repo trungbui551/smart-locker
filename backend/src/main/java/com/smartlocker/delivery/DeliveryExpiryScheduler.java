@@ -31,15 +31,17 @@ public class DeliveryExpiryScheduler {
     @Transactional
     public int expireOverdueDeliveries() {
         List<Delivery> overdue = deliveryRepository.findByStatusAndExpiresAtBefore(DeliveryStatus.READY, Instant.now());
+        int expired = 0;
         for (Delivery d : overdue) {
-            d.setStatus(DeliveryStatus.EXPIRED);
-            deliveryRepository.save(d);
-            auditService.record(null, "DELIVERY_EXPIRED",
-                    "Đơn #" + d.getId() + " vượt quá 72 giờ lưu hàng -> chuyển sang EXPIRED.");
+            if (deliveryRepository.markExpiredIfReady(d.getId()) == 1) {
+                auditService.record(null, "DELIVERY_EXPIRED",
+                        "Đơn #" + d.getId() + " vượt quá 72 giờ lưu hàng -> chuyển sang EXPIRED.");
+                expired++;
+            }
         }
-        if (!overdue.isEmpty()) {
-            log.info("Da chuyen {} don hang qua han 72 gio sang EXPIRED", overdue.size());
+        if (expired > 0) {
+            log.info("Da chuyen {} don hang qua han 72 gio sang EXPIRED", expired);
         }
-        return overdue.size();
+        return expired;
     }
 }

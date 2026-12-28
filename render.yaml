@@ -73,3 +73,7 @@ services:
       # Tạo sẵn 4 tài khoản mẫu (recipient / courier / operator / admin) cho buổi demo
       - key: APP_SEED_DEMO_USERS
         value: "true"
+      # Mật khẩu riêng cho 4 tài khoản mẫu. Để trống = Locker@123 (đang ghi công khai trong README).
+      # Máy chủ mở công khai thì nên điền mật khẩu khác trên Render Dashboard.
+      - key: APP_DEMO_PASSWORD
+        sync: false

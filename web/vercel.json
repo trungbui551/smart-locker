@@ -1,7 +1,7 @@
 {
   "rewrites": [
     {
-      "source": "/((?!manifest\\.json|sw\\.js|logo\\.png|assets/.*).*)",
+      "source": "/((?!manifest\\.json|sw\\.js|.*\\.png|.*\\.svg|assets/.*).*)",
       "destination": "/index.html"
     }
   ],

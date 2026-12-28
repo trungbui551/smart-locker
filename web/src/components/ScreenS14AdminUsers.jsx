@@ -17,10 +17,12 @@ export default function ScreenS14AdminUsers({
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [password, setPassword] = useState('Locker@123');
+  const [password, setPassword] = useState('');
   const [role, setRole] = useState('COURIER');
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  // Kết quả đổi vai trò / khóa hiện ngay trên danh sách để không phải cuộn lên khung tạo tài khoản
+  const [listFeedback, setListFeedback] = useState(null);
 
   const handleCreate = async (e) => {
     e.preventDefault();
@@ -44,6 +46,7 @@ export default function ScreenS14AdminUsers({
       setUsername('');
       setEmail('');
       setPhone('');
+      setPassword('');
       onRefresh();
     } catch (err) {
       setFeedback({ type: 'error', text: err.message });
@@ -53,30 +56,30 @@ export default function ScreenS14AdminUsers({
   };
 
   const handleChangeRole = async (user, nextRole) => {
-    setFeedback(null);
+    setListFeedback(null);
     try {
       await adminApi.updateUserRole(user.id, nextRole);
-      setFeedback({
+      setListFeedback({
         type: 'success',
         text: `Đã đổi vai trò của ${user.username} sang ${ROLE_LABELS[nextRole]}.`,
       });
       onRefresh();
     } catch (err) {
-      setFeedback({ type: 'error', text: err.message });
+      setListFeedback({ type: 'error', text: err.message });
     }
   };
 
   const handleToggleActive = async (user) => {
-    setFeedback(null);
+    setListFeedback(null);
     try {
       await adminApi.updateUserActive(user.id, !user.active);
-      setFeedback({
+      setListFeedback({
         type: 'success',
         text: `Đã ${user.active ? 'khóa' : 'mở khóa'} tài khoản ${user.username}.`,
       });
       onRefresh();
     } catch (err) {
-      setFeedback({ type: 'error', text: err.message });
+      setListFeedback({ type: 'error', text: err.message });
     }
   };
 
@@ -112,6 +115,9 @@ export default function ScreenS14AdminUsers({
             type="text"
             required
             minLength={3}
+            maxLength={60}
+            pattern="(?=.*[A-Za-z])[A-Za-z0-9._\-]+"
+            title="Chữ không dấu, số, dấu . _ - và có ít nhất 1 chữ cái"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             placeholder="nam.shipper"
@@ -156,6 +162,7 @@ export default function ScreenS14AdminUsers({
             type="password"
             required
             minLength={8}
+            autoComplete="new-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             className={`w-full min-h-[42px] px-3 py-2 text-sm focus:outline-none ${t.input}`}
@@ -213,6 +220,17 @@ export default function ScreenS14AdminUsers({
           </button>
         </div>
 
+        {listFeedback && (
+          <div
+            role="status"
+            className={`p-3 rounded-xl border text-xs font-medium ${
+              listFeedback.type === 'error' ? t.alertError : t.alertSuccess
+            }`}
+          >
+            {listFeedback.text}
+          </div>
+        )}
+
         <div className="space-y-2.5">
           {users.map((u) => {
             const isSelf = u.id === currentUserId;
@@ -242,8 +260,10 @@ export default function ScreenS14AdminUsers({
                   <select
                     aria-label={`Đổi vai trò cho ${u.fullName}`}
                     value={u.role}
+                    disabled={isSelf}
+                    title={isSelf ? 'Không thể tự đổi vai trò của tài khoản đang đăng nhập' : ''}
                     onChange={(e) => handleChangeRole(u, e.target.value)}
-                    className={`min-h-[38px] px-2.5 py-1 text-xs font-semibold cursor-pointer ${t.input}`}
+                    className={`min-h-[38px] px-2.5 py-1 text-xs font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${t.input}`}
                   >
                     <option value="RECIPIENT">Người nhận</option>
                     <option value="COURIER">Shipper</option>

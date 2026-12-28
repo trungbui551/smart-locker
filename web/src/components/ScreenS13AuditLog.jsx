@@ -15,6 +15,7 @@ const ACTION_GROUPS = [
   { key: 'OPEN', label: 'Mở tủ / MQTT' },
   { key: 'OTP', label: 'OTP' },
   { key: 'LOCKER', label: 'Tủ / Ngăn' },
+  { key: 'ACCOUNT', label: 'Đăng nhập / Tài khoản' },
   { key: 'ADMIN', label: 'Quản trị' },
 ];
 
@@ -30,9 +31,11 @@ export default function ScreenS13AuditLog({ theme: t, auditLogs, loading, onRefr
     const action = (log.action || '').toUpperCase();
     const matchGroup =
       groupFilter === 'ALL' ||
-      (groupFilter === 'OPEN' && (action.includes('OPEN') || action.includes('DOOR') || action.includes('PICKUP') || action.includes('ALLOCATE'))) ||
+      (groupFilter === 'OPEN' && (action.includes('OPEN') || action.includes('DOOR') || action.includes('PICKUP') || action.includes('ALLOCATE') || action.includes('DELIVERY'))) ||
       (groupFilter === 'OTP' && action.includes('OTP')) ||
       (groupFilter === 'LOCKER' && (action.includes('LOCKER') || action.includes('COMPARTMENT') || action.includes('FAULT'))) ||
+      (groupFilter === 'ACCOUNT' &&
+        (action.includes('LOGIN') || action.includes('REGISTER') || action.includes('PASSWORD') || action.includes('DENIED'))) ||
       (groupFilter === 'ADMIN' && action.includes('ADMIN'));
 
     const q = query.trim().toLowerCase();
@@ -40,7 +43,7 @@ export default function ScreenS13AuditLog({ theme: t, auditLogs, loading, onRefr
       !q ||
       (log.action || '').toLowerCase().includes(q) ||
       (log.detail || '').toLowerCase().includes(q) ||
-      String(log.actorId || '').includes(q);
+      (log.actorUsername || '').toLowerCase().includes(q);
     return matchGroup && matchQ;
   });
 
@@ -52,7 +55,7 @@ export default function ScreenS13AuditLog({ theme: t, auditLogs, loading, onRefr
           <span>Chính sách bảo mật: Nhật ký CSDL tự động ẩn mọi mật khẩu và mã OTP.</span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-blue-200">Tổng số bản ghi: {auditLogs.length}</span>
+          <span className="text-blue-200">Đang xem {auditLogs.length} bản ghi mới nhất</span>
           <button
             type="button"
             onClick={onRefresh}
@@ -72,7 +75,7 @@ export default function ScreenS13AuditLog({ theme: t, auditLogs, loading, onRefr
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tìm theo mã hành động hoặc nội dung..."
+            placeholder="Tìm theo tên đăng nhập, hành động hoặc nội dung..."
             aria-label="Tìm kiếm nhật ký thao tác"
             className={`w-full min-h-[44px] pl-10 pr-3.5 py-2 text-sm focus:outline-none ${t.input}`}
           />
@@ -108,7 +111,7 @@ export default function ScreenS13AuditLog({ theme: t, auditLogs, loading, onRefr
                     {log.action}
                   </span>
                   <span className={`text-xs font-semibold ${t.mutedText}`}>
-                    {log.actorId ? `User #${log.actorId}` : 'Hệ thống (MQTT / Scheduler)'}
+                    {log.actorId ? `@${log.actorUsername || log.actorId}` : 'Hệ thống'}
                   </span>
                 </div>
                 <p className={`text-xs ${t.bodyText} flex items-start gap-1.5`}>

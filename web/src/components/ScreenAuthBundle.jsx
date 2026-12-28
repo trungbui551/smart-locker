@@ -12,6 +12,13 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { authApi, getApiBaseUrl, setApiBaseUrl } from '../api/client';
+import {
+  DEMO_PASSWORD,
+  DEMO_SERVER_URL,
+  IS_DESKTOP_APP as isDesktopApp,
+  IS_MOBILE_APP as isMobileApp,
+  SHOW_DEMO_LOGIN,
+} from '../config';
 import { ROLE_LABELS } from '../data/mockData';
 
 /**
@@ -19,7 +26,7 @@ import { ROLE_LABELS } from '../data/mockData';
  * - S1: Đăng nhập (POST /api/auth/login) + 4 nút đăng nhập nhanh bằng tài khoản mẫu local
  * - S2: Đăng ký Người nhận (POST /api/auth/register)
  * - S3: Quên mật khẩu & Đặt lại mật khẩu qua Gmail (POST /api/auth/forgot-password & /reset-password)
- * - S4: Hồ sơ cá nhân, Đổi địa chỉ máy chủ Backend (Local 8081 / 8080 / Demo online) & Đăng xuất
+ * - S4: Hồ sơ cá nhân, Đổi địa chỉ máy chủ Backend (Local 8080 / 8081 / Demo online) & Đăng xuất
  */
 export default function ScreenAuthBundle({
   screenId,
@@ -30,14 +37,11 @@ export default function ScreenAuthBundle({
   onLogout,
   onNavigateScreen,
 }) {
-  // Chế độ ứng dụng: 'web' | 'mobile' | 'desktop'
-  const appMode = import.meta.env.VITE_APP_MODE || 'web';
-  const isDesktopApp = appMode === 'desktop';
-  const isMobileApp = appMode === 'mobile';
-
   // S1 state
-  const [loginId, setLoginId] = useState(isDesktopApp ? 'operator' : 'recipient');
-  const [loginPw, setLoginPw] = useState('Locker@123');
+  const [loginId, setLoginId] = useState(
+    SHOW_DEMO_LOGIN ? (isDesktopApp ? 'operator' : 'recipient') : ''
+  );
+  const [loginPw, setLoginPw] = useState(SHOW_DEMO_LOGIN ? DEMO_PASSWORD : '');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -54,6 +58,7 @@ export default function ScreenAuthBundle({
   const [resetEmail, setResetEmail] = useState('');
   const [resetCode, setResetCode] = useState('');
   const [resetNewPw, setResetNewPw] = useState('');
+  const [resetDone, setResetDone] = useState(false);
 
   // S4 state
   const [apiUrl, setApiUrl] = useState(getApiBaseUrl());
@@ -170,10 +175,11 @@ export default function ScreenAuthBundle({
             </button>
           </form>
 
-          {/* 4 nút đăng nhập nhanh bằng tài khoản mẫu local thật trên PostgreSQL */}
+          {/* 4 nút đăng nhập nhanh bằng tài khoản mẫu (tắt bằng VITE_SHOW_DEMO_LOGIN=false) */}
+          {SHOW_DEMO_LOGIN && (
           <div className={`pt-4 border-t ${t.divider} space-y-2.5`}>
             <div className={`text-xs font-semibold ${t.mutedText}`}>
-              Đăng nhập nhanh tài khoản mẫu local (mật khẩu <code className="font-mono-code">Locker@123</code>):
+              Đăng nhập nhanh tài khoản mẫu (mật khẩu <code className="font-mono-code">{DEMO_PASSWORD}</code>):
             </div>
             <div className="grid grid-cols-2 gap-2">
               {[
@@ -188,7 +194,7 @@ export default function ScreenAuthBundle({
                   key={acc.id}
                   type="button"
                   disabled={loading}
-                  onClick={() => runLogin(acc.id, 'Locker@123')}
+                  onClick={() => runLogin(acc.id, DEMO_PASSWORD)}
                   className={`min-h-[42px] px-3 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${t.secondaryBtn}`}
                 >
                   <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
@@ -197,7 +203,9 @@ export default function ScreenAuthBundle({
               ))}
             </div>
           </div>
+          )}
 
+          {!isDesktopApp && (
           <div className={`text-center text-xs pt-2 ${t.mutedText}`}>
             Chưa có tài khoản nhận hàng?{' '}
             <button
@@ -208,6 +216,7 @@ export default function ScreenAuthBundle({
               Đăng ký ngay (S2)
             </button>
           </div>
+          )}
         </div>
       </div>
     );
@@ -272,6 +281,10 @@ export default function ScreenAuthBundle({
                   type="text"
                   required
                   minLength={3}
+                  maxLength={60}
+                  pattern="(?=.*[A-Za-z])[A-Za-z0-9._\-]+"
+                  title="Chữ không dấu, số, dấu . _ - và có ít nhất 1 chữ cái"
+                  autoCapitalize="none"
                   value={regUsername}
                   onChange={(e) => setRegUsername(e.target.value)}
                   placeholder="minhnv"
@@ -359,7 +372,22 @@ export default function ScreenAuthBundle({
             <h2 className={`text-xl font-extrabold mt-2 ${t.heading}`}>Quên mật khẩu</h2>
           </div>
 
-          {resetStep === 1 ? (
+          {resetDone ? (
+            <div className="space-y-4">
+              <div className={`p-3 rounded-xl border text-sm flex items-center gap-2 ${t.alertSuccess}`}>
+                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{successMsg} Bạn có thể đăng nhập bằng mật khẩu mới.</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateScreen('S1')}
+                className={`w-full min-h-[48px] px-5 py-3 text-sm inline-flex items-center justify-center gap-2 cursor-pointer ${t.primaryBtn}`}
+              >
+                <LogIn className="w-4 h-4" aria-hidden="true" />
+                Về trang Đăng nhập (S1)
+              </button>
+            </div>
+          ) : resetStep === 1 ? (
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
@@ -409,6 +437,7 @@ export default function ScreenAuthBundle({
                 try {
                   const res = await authApi.resetPassword(resetEmail.trim(), resetCode.trim(), resetNewPw);
                   setSuccessMsg(res.message);
+                  setResetDone(true);
                 } catch (err) {
                   setErrorMsg(err.message);
                 } finally {
@@ -427,6 +456,8 @@ export default function ScreenAuthBundle({
                   id="reset-code"
                   type="text"
                   inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
                   required
                   value={resetCode}
                   onChange={(e) => setResetCode(e.target.value)}
@@ -458,7 +489,10 @@ export default function ScreenAuthBundle({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setResetStep(1)}
+                  onClick={() => {
+                    setErrorMsg('');
+                    setResetStep(1);
+                  }}
                   className={`min-h-[48px] px-4 py-3 text-sm cursor-pointer ${t.secondaryBtn}`}
                 >
                   Quay lại
@@ -529,9 +563,10 @@ export default function ScreenAuthBundle({
         </div>
         <div className="flex flex-wrap gap-2">
           {[
-            { label: 'Demo Online (Render)', url: 'https://smart-locker-api-hy55.onrender.com' },
+            { label: 'Demo Online (Render)', url: DEMO_SERVER_URL },
+            { label: 'Local (8080)', url: 'http://localhost:8080' },
             { label: 'Local (8081)', url: 'http://localhost:8081' },
-            { label: 'Android Emulator (8081)', url: 'http://10.0.2.2:8081' },
+            { label: 'Android Emulator (8080)', url: 'http://10.0.2.2:8080' },
           ].map(({ label, url }) => (
             <button
               key={url}
@@ -539,7 +574,7 @@ export default function ScreenAuthBundle({
               onClick={() => {
                 const saved = setApiBaseUrl(url);
                 setApiUrl(saved);
-                setSuccessMsg(`Đã đổi máy chủ Backend sang ${saved}`);
+                setSuccessMsg(`Đã đổi máy chủ sang ${saved}. Mỗi máy chủ có tài khoản riêng nên có thể phải đăng nhập lại.`);
               }}
               className={`min-h-[38px] px-3 py-1.5 text-xs font-semibold cursor-pointer ${
                 apiUrl === url ? t.primaryBtn : t.secondaryBtn

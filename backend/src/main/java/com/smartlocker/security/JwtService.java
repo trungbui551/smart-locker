@@ -1,6 +1,5 @@
 package com.smartlocker.security;
 
-import com.smartlocker.auth.Role;
 import com.smartlocker.auth.User;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
@@ -57,10 +56,6 @@ public class JwtService {
 
     public Long extractUserId(Claims claims) {
         return Long.valueOf(claims.getSubject());
-    }
-
-    public Role extractRole(Claims claims) {
-        return Role.valueOf(claims.get("role", String.class));
     }
 
     // Luôn băm SHA-256 chuỗi khóa bí mật để đảm bảo đủ 256-bit cho thuật toán HS256

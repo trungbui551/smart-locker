@@ -24,7 +24,7 @@ public class LockerController {
 
     @GetMapping
     public List<LockerView> listLockers() {
-        return lockerRepository.findAll().stream()
+        return lockerRepository.findAllByOrderByIdAsc().stream()
                 .map(locker -> {
                     List<Compartment> comps = compartmentRepository.findByLockerIdOrderByNumberAsc(locker.getId());
                     List<CompartmentView> compViews = comps.stream()

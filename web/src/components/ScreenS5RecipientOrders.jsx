@@ -7,6 +7,7 @@ import {
   KeyRound,
   RefreshCw,
 } from 'lucide-react';
+import { DELIVERY_STATUS_LABELS } from '../data/labels';
 import { getSizeLabel } from '../data/mockData';
 
 function formatTime(iso) {
@@ -31,7 +32,7 @@ export default function ScreenS5RecipientOrders({
   const [tab, setTab] = useState('ACTIVE');
 
   const activeOrders = deliveries.filter((d) => d.status === 'READY' || d.status === 'STORING');
-  const historyOrders = deliveries.filter((d) => d.status === 'PICKED_UP' || d.status === 'EXPIRED');
+  const historyOrders = deliveries.filter((d) => !activeOrders.includes(d));
   const list = tab === 'ACTIVE' ? activeOrders : historyOrders;
 
   return (
@@ -93,7 +94,7 @@ export default function ScreenS5RecipientOrders({
                       {order.lockerId} — {order.lockerName}
                     </h3>
                     <p className={`text-xs mt-0.5 ${t.mutedText}`}>
-                      Shipper: {order.courierUsername} · Tạo lúc: {formatTime(order.createdAt)}
+                      Shipper: {order.courierFullName || order.courierUsername} · Tạo lúc: {formatTime(order.createdAt)}
                     </p>
                   </div>
 
@@ -122,12 +123,14 @@ export default function ScreenS5RecipientOrders({
                         </span>
                       ) : order.status === 'EXPIRED' ? (
                         <span className="text-rose-700 inline-flex items-center gap-1">
-                          <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" /> Quá hạn 72h
+                          <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" /> Quá hạn — hãy liên hệ nhân viên vận hành
                         </span>
                       ) : order.status === 'STORING' ? (
                         <span className="text-amber-700">Shipper đang bỏ hàng</span>
+                      ) : order.status === 'READY' ? (
+                        <span className="text-[#172554]">Sẵn sàng nhận hàng</span>
                       ) : (
-                        <span className="text-[#172554]">Sẵn sàng (READY)</span>
+                        <span className={t.mutedText}>{DELIVERY_STATUS_LABELS[order.status] || order.status}</span>
                       )}
                     </div>
                   </div>

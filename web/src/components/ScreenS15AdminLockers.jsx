@@ -1,7 +1,16 @@
 import { useState } from 'react';
 import { Box, Plus, RefreshCw, Settings } from 'lucide-react';
 import { adminApi } from '../api/client';
-import { PACKAGE_SIZES } from '../data/mockData';
+import { COMPARTMENT_STATUS_LABELS } from '../data/labels';
+import { PACKAGE_SIZES, getSizeLabel } from '../data/mockData';
+
+// Gợi ý mã tủ L01, L02... nhỏ nhất chưa dùng
+function nextLockerId(lockers) {
+  const used = new Set(lockers.map((l) => l.id));
+  let n = 1;
+  while (used.has(`L${String(n).padStart(2, '0')}`)) n += 1;
+  return `L${String(n).padStart(2, '0')}`;
+}
 
 /**
  * Màn hình S15 — Quản lý cấu hình Tủ & Ngăn (chỉ dành cho Admin — nối API thật /api/admin/lockers)
@@ -12,7 +21,9 @@ export default function ScreenS15AdminLockers({
   loading,
   onRefresh,
 }) {
-  const [newId, setNewId] = useState(`L0${lockers.length + 1}`);
+  // null = chưa tự nhập, dùng mã gợi ý (danh sách tủ tải về sau khi màn hình đã hiện)
+  const [typedId, setTypedId] = useState(null);
+  const newId = typedId ?? nextLockerId(lockers);
   const [newName, setNewName] = useState('');
   const [newLocation, setNewLocation] = useState('');
   const [editingLockerId, setEditingLockerId] = useState(lockers[0]?.id || '');
@@ -32,14 +43,14 @@ export default function ScreenS15AdminLockers({
       await adminApi.createLocker({
         id: idUpper,
         name: newName.trim(),
-        location: newLocation.trim() || 'Vị trí mới',
+        location: newLocation.trim(),
       });
       setEditingLockerId(idUpper);
       setFeedback({
         type: 'success',
         text: `Đã tạo tủ mới ${idUpper} (gồm 6 ngăn mặc định đủ 3 cỡ Nhỏ/Vừa/Lớn) và ghi Nhật ký (S13).`,
       });
-      setNewId(`L0${lockers.length + 2}`);
+      setTypedId(null);
       setNewName('');
       setNewLocation('');
       onRefresh();
@@ -58,7 +69,7 @@ export default function ScreenS15AdminLockers({
       await adminApi.addCompartment(activeLocker.id, newCompSize);
       setFeedback({
         type: 'success',
-        text: `Đã thêm ngăn mới cỡ ${newCompSize} cho tủ ${activeLocker.id}.`,
+        text: `Đã thêm ngăn mới cỡ ${getSizeLabel(newCompSize)} cho tủ ${activeLocker.id}.`,
       });
       onRefresh();
     } catch (err) {
@@ -75,11 +86,30 @@ export default function ScreenS15AdminLockers({
       await adminApi.updateCompartmentSize(activeLocker.id, compNumber, nextSize);
       setFeedback({
         type: 'success',
-        text: `Đã đổi kích cỡ ${activeLocker.id} · Ngăn #${compNumber} sang ${nextSize}.`,
+        text: `Đã đổi kích cỡ ${activeLocker.id} · Ngăn #${compNumber} sang cỡ ${getSizeLabel(nextSize)}.`,
       });
       onRefresh();
     } catch (err) {
       setFeedback({ type: 'error', text: err.message });
+    }
+  };
+
+  // Sửa tên và vị trí tủ: info = null nghĩa là không ở chế độ sửa
+  const [info, setInfo] = useState(null);
+
+  const handleSaveInfo = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setFeedback(null);
+    try {
+      await adminApi.updateLocker(activeLocker.id, { name: info.name.trim(), location: info.location.trim() });
+      setFeedback({ type: 'success', text: `Đã cập nhật thông tin tủ ${activeLocker.id}.` });
+      setInfo(null);
+      onRefresh();
+    } catch (err) {
+      setFeedback({ type: 'error', text: err.message });
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -100,8 +130,12 @@ export default function ScreenS15AdminLockers({
             id="lk-id"
             type="text"
             required
+            minLength={2}
+            maxLength={20}
+            pattern="[A-Za-z0-9_\-]+"
+            title="Chỉ gồm chữ không dấu, số, - và _"
             value={newId}
-            onChange={(e) => setNewId(e.target.value)}
+            onChange={(e) => setTypedId(e.target.value)}
             placeholder="L03"
             className={`w-full min-h-[42px] px-3 py-2 text-sm font-mono-code focus:outline-none ${t.input}`}
           />
@@ -166,7 +200,10 @@ export default function ScreenS15AdminLockers({
               <button
                 key={l.id}
                 type="button"
-                onClick={() => setEditingLockerId(l.id)}
+                onClick={() => {
+                  setEditingLockerId(l.id);
+                  setInfo(null);
+                }}
                 className={`min-h-[38px] px-3 py-1.5 text-xs font-bold cursor-pointer ${
                   l.id === activeLocker?.id ? t.primaryBtn : t.secondaryBtn
                 }`}
@@ -178,6 +215,7 @@ export default function ScreenS15AdminLockers({
               type="button"
               onClick={onRefresh}
               disabled={loading}
+              aria-label="Làm mới danh sách tủ"
               className={`min-h-[38px] px-2.5 py-1.5 text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 ${t.subtleBtn}`}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -190,8 +228,20 @@ export default function ScreenS15AdminLockers({
         ) : (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className={`text-sm font-bold ${t.heading}`}>
-                {activeLocker.id} — {activeLocker.name} ({(activeLocker.compartments || []).length}/9 ngăn)
+              <div>
+                <div className={`text-sm font-bold ${t.heading}`}>
+                  {activeLocker.id} — {activeLocker.name} ({(activeLocker.compartments || []).length}/9 ngăn)
+                </div>
+                <div className={`text-xs ${t.mutedText}`}>
+                  {activeLocker.location || 'Chưa cập nhật vị trí'} ·{' '}
+                  <button
+                    type="button"
+                    onClick={() => setInfo({ name: activeLocker.name, location: activeLocker.location || '' })}
+                    className={`font-bold hover:underline cursor-pointer ${t.accentText}`}
+                  >
+                    Sửa tên / vị trí
+                  </button>
+                </div>
               </div>
               {(activeLocker.compartments || []).length < 9 && (
                 <div className="flex items-center gap-2">
@@ -220,6 +270,35 @@ export default function ScreenS15AdminLockers({
               )}
             </div>
 
+            {info && (
+              <form onSubmit={handleSaveInfo} className={`${t.subCard} p-3.5 flex flex-col @2xl:flex-row gap-2`}>
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  aria-label="Tên tủ mới"
+                  value={info.name}
+                  onChange={(e) => setInfo({ ...info, name: e.target.value })}
+                  className={`flex-1 min-h-[42px] px-3 py-2 text-sm focus:outline-none ${t.input}`}
+                />
+                <input
+                  type="text"
+                  maxLength={255}
+                  aria-label="Vị trí tủ mới"
+                  placeholder="Vị trí đặt tủ"
+                  value={info.location}
+                  onChange={(e) => setInfo({ ...info, location: e.target.value })}
+                  className={`flex-1 min-h-[42px] px-3 py-2 text-sm focus:outline-none ${t.input}`}
+                />
+                <button type="submit" disabled={submitting} className={`min-h-[42px] px-4 py-2 text-xs cursor-pointer disabled:opacity-50 ${t.primaryBtn}`}>
+                  Lưu
+                </button>
+                <button type="button" onClick={() => setInfo(null)} className={`min-h-[42px] px-4 py-2 text-xs cursor-pointer ${t.secondaryBtn}`}>
+                  Bỏ qua
+                </button>
+              </form>
+            )}
+
             <div className="grid grid-cols-1 @2xl:grid-cols-2 @3xl:grid-cols-3 gap-3">
               {(activeLocker.compartments || []).map((c) => (
                 <div key={c.number} className={`${t.subCard} p-3.5 space-y-2`}>
@@ -228,18 +307,20 @@ export default function ScreenS15AdminLockers({
                       Ngăn #{c.number}
                     </span>
                     <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${t.sizeTag}`}>
-                      {c.status}
+                      {COMPARTMENT_STATUS_LABELS[c.status] || c.status}
                     </span>
                   </div>
                   <select
                     aria-label={`Kích cỡ ngăn ${c.number}`}
                     value={c.size}
+                    disabled={c.status === 'OCCUPIED'}
+                    title={c.status === 'OCCUPIED' ? 'Không đổi được cỡ khi ngăn đang chứa hàng' : ''}
                     onChange={(e) => handleUpdateSize(c.number, e.target.value)}
-                    className={`w-full min-h-[38px] px-2.5 py-1 text-xs font-semibold cursor-pointer ${t.input}`}
+                    className={`w-full min-h-[38px] px-2.5 py-1 text-xs font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${t.input}`}
                   >
                     {PACKAGE_SIZES.map((sz) => (
                       <option key={sz.code} value={sz.code}>
-                        Cỡ {sz.label} ({sz.code})
+                        Cỡ {sz.label}
                       </option>
                     ))}
                   </select>

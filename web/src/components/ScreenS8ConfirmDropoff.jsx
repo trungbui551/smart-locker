@@ -9,47 +9,55 @@ import {
   DoorOpen,
   History,
   Radio,
+  RotateCcw,
+  XCircle,
 } from 'lucide-react';
-import { commandApi, deliveryApi } from '../api/client';
+import { deliveryApi } from '../api/client';
 import { getSizeLabel } from '../data/mockData';
+import { useCommandStatus } from '../hooks/useCommandStatus';
 
 /**
- * Màn hình S8 — Theo dõi trực tiếp trạng thái mở/đóng cửa tủ Wokwi sau khi Shipper cấp ngăn (M6)
+ * Màn hình S8 — Theo dõi trực tiếp trạng thái mở/đóng cửa tủ sau khi Shipper cấp ngăn (M6)
+ * Tủ không phản hồi thì shipper có thể mở lại ngăn, xác nhận thủ công hoặc hủy đơn để không bị kẹt ngăn.
  */
 export default function ScreenS8ConfirmDropoff({
   theme: t,
   pendingDelivery,
+  onDeliveryUpdated,
   onCompleted,
   onGoToS7,
   onGoToS9,
 }) {
-  const [cmdStatus, setCmdStatus] = useState('PENDING_OPEN');
-  const [manualLoading, setManualLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState('');
+  // Trạng thái đơn lấy từ Backend: đơn có thể hoàn tất hoặc bị hủy từ nơi khác (ví dụ nhân viên hỗ trợ)
+  const [orderStatus, setOrderStatus] = useState('STORING');
+
+  const deliveryId = pendingDelivery?.id;
+  const lastCommandStatus = useCommandStatus(pendingDelivery?.correlationId);
 
   useEffect(() => {
-    setCmdStatus('PENDING_OPEN');
     setErrMsg('');
-  }, [pendingDelivery?.correlationId]);
+    setOrderStatus('STORING');
+  }, [deliveryId]);
 
-  // Poll trạng thái lệnh MQTT thật từ Backend mỗi 1 giây
   useEffect(() => {
-    if (!pendingDelivery?.correlationId) return undefined;
-    if (cmdStatus === 'CLOSED' || cmdStatus === 'TIMED_OUT' || cmdStatus === 'FAULT') return undefined;
-
+    if (!deliveryId || orderStatus !== 'STORING') return undefined;
     const timer = setInterval(async () => {
       try {
-        const res = await commandApi.getStatus(pendingDelivery.correlationId);
-        setCmdStatus(res.status);
-        if (res.status === 'CLOSED') {
-          onCompleted();
-        }
+        const fresh = await deliveryApi.getOne(deliveryId);
+        setOrderStatus(fresh.status);
+        if (fresh.status !== 'STORING') onCompleted();
       } catch {
         // Giữ nguyên trạng thái chờ nếu mạng chập chờn
       }
-    }, 1000);
+    }, 1500);
     return () => clearInterval(timer);
-  }, [pendingDelivery?.correlationId, cmdStatus, onCompleted]);
+  }, [deliveryId, orderStatus, onCompleted]);
+
+  const isDone = !['STORING', 'CANCELLED'].includes(orderStatus);
+  const isCancelled = orderStatus === 'CANCELLED';
+  const cmdStatus = isDone ? 'CLOSED' : lastCommandStatus;
 
   if (!pendingDelivery) {
     return (
@@ -58,7 +66,7 @@ export default function ScreenS8ConfirmDropoff({
         <div>
           <h2 className={`text-lg font-bold ${t.heading}`}>Chưa có ngăn nào đang chờ bỏ hàng</h2>
           <p className={`text-sm ${t.mutedText} mt-1`}>
-            Hãy sang màn hình <strong>S7 (Chọn tủ &amp; Gửi hàng)</strong> để cấp ngăn trước.
+            Tạo đơn mới ở <strong>S7</strong>, hoặc mở lại đơn đang gửi dở trong <strong>S9 (Lịch sử gửi)</strong>.
           </p>
         </div>
         <button
@@ -72,19 +80,91 @@ export default function ScreenS8ConfirmDropoff({
     );
   }
 
-  const handleFallbackMarkReady = async () => {
-    setManualLoading(true);
+  // Chạy một thao tác rồi cập nhật đơn; lỗi (nếu có) hiện ngay dưới các nút
+  const runAction = async (action) => {
+    setBusy(true);
     setErrMsg('');
     try {
-      await deliveryApi.markReady(pendingDelivery.id);
-      setCmdStatus('CLOSED');
-      onCompleted();
+      await action();
     } catch (err) {
       setErrMsg(err.message);
     } finally {
-      setManualLoading(false);
+      setBusy(false);
     }
   };
+
+  const handleReopen = () =>
+    runAction(async () => onDeliveryUpdated(await deliveryApi.reopen(deliveryId)));
+
+  const handleConfirmReady = () =>
+    runAction(async () => {
+      await deliveryApi.markReady(deliveryId);
+      setOrderStatus('READY');
+      onCompleted();
+    });
+
+  const handleCancel = () => {
+    if (!window.confirm(`Hủy đơn #${deliveryId}? Hãy chắc chắn bạn chưa để hàng trong ngăn.`)) return;
+    runAction(async () => {
+      await deliveryApi.cancel(deliveryId);
+      setOrderStatus('CANCELLED');
+      onCompleted();
+    });
+  };
+
+  const reopenButton = (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={handleReopen}
+      className={`min-h-[44px] px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${t.primaryBtn}`}
+    >
+      <RotateCcw className="w-4 h-4" aria-hidden="true" />
+      Mở lại ngăn
+    </button>
+  );
+  const confirmButton = (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={handleConfirmReady}
+      className={`min-h-[44px] px-4 py-2 text-xs font-bold cursor-pointer disabled:opacity-50 ${t.blueBtn}`}
+    >
+      Tôi đã bỏ hàng và đóng cửa
+    </button>
+  );
+  const cancelButton = (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={handleCancel}
+      className={`min-h-[44px] px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${t.secondaryBtn}`}
+    >
+      <XCircle className="w-4 h-4" aria-hidden="true" />
+      Hủy đơn này
+    </button>
+  );
+
+  if (isCancelled) {
+    return (
+      <div className={`${t.card} p-8 text-center max-w-xl mx-auto space-y-4`}>
+        <XCircle className={`w-12 h-12 ${t.accentText} mx-auto`} aria-hidden="true" />
+        <div>
+          <h2 className={`text-lg font-bold ${t.heading}`}>Đơn #{deliveryId} đã được hủy</h2>
+          <p className={`text-sm ${t.mutedText} mt-1`}>
+            Ngăn #{pendingDelivery.compartmentNumber} của tủ {pendingDelivery.lockerId} đã được trả lại.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onGoToS7}
+          className={`min-h-[44px] px-5 py-2.5 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer ${t.primaryBtn}`}
+        >
+          Gửi đơn khác (S7) <ArrowRight className="w-4 h-4" aria-hidden="true" />
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-3xl mx-auto space-y-5">
@@ -129,7 +209,7 @@ export default function ScreenS8ConfirmDropoff({
             className={`p-3.5 rounded-xl border ${
               cmdStatus === 'OPENED' || cmdStatus === 'CLOSED'
                 ? t.alertSuccess
-                : cmdStatus === 'TIMED_OUT'
+                : cmdStatus === 'TIMED_OUT' || cmdStatus === 'FAULT'
                 ? t.alertError
                 : t.alertInfo
             }`}
@@ -137,7 +217,7 @@ export default function ScreenS8ConfirmDropoff({
             <div className="flex items-center gap-2 text-xs font-bold">
               {cmdStatus === 'OPENED' || cmdStatus === 'CLOSED' ? (
                 <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-              ) : cmdStatus === 'TIMED_OUT' ? (
+              ) : cmdStatus === 'TIMED_OUT' || cmdStatus === 'FAULT' ? (
                 <AlertTriangle className="w-4 h-4" aria-hidden="true" />
               ) : (
                 <Clock className="w-4 h-4" aria-hidden="true" />
@@ -145,10 +225,11 @@ export default function ScreenS8ConfirmDropoff({
               2. Cảm biến mở cửa
             </div>
             <p className="text-xs mt-1 opacity-90">
-              {cmdStatus === 'PENDING_OPEN' && 'Đang chờ tủ Wokwi báo door_opened (10s)...'}
+              {cmdStatus === 'PENDING_OPEN' && 'Đang chờ tủ báo mở cửa (tối đa 10 giây)...'}
               {cmdStatus === 'OPENED' && 'Tủ đã mở khóa (LED sáng + Servo 90°)'}
               {cmdStatus === 'CLOSED' && 'Đã xác nhận mở & đóng cửa'}
               {cmdStatus === 'TIMED_OUT' && 'Quá 10 giây không nhận phản hồi'}
+              {cmdStatus === 'FAULT' && 'Tủ báo lỗi ở ngăn này'}
             </p>
           </div>
 
@@ -166,20 +247,24 @@ export default function ScreenS8ConfirmDropoff({
               3. Đóng cửa &amp; Gửi OTP
             </div>
             <p className="text-xs mt-1 opacity-90">
-              {cmdStatus === 'CLOSED' ? 'Đơn READY · Đã gửi OTP 24h' : 'Chờ bấm nút XANH trên Wokwi'}
+              {cmdStatus === 'CLOSED' ? 'Đơn chờ nhận · OTP hạn 24 giờ' : 'Chờ bạn bỏ hàng và đóng cửa'}
             </p>
           </div>
         </div>
 
         {cmdStatus === 'OPENED' && (
-          <div className={`p-5 rounded-xl border-2 space-y-2 ${t.alertWarn}`}>
+          <div className={`p-5 rounded-xl border-2 space-y-3 ${t.alertWarn}`}>
             <div className="flex items-center gap-2 font-bold">
               <DoorOpen className="w-5 h-5" aria-hidden="true" />
-              Ngăn #{pendingDelivery.compartmentNumber} trên Wokwi đang mở!
+              Ngăn #{pendingDelivery.compartmentNumber} đang mở!
             </div>
             <p className="text-xs">
-              Hãy bấm nút <strong>XANH LÁ (Dong cua)</strong> trên mạch Wokwi để gửi <code className="font-mono-code">door_closed</code>, tự động chuyển đơn sang <strong>READY</strong> và phát hành OTP cho người nhận.
+              Hãy bỏ hàng vào rồi đóng cửa (nút <strong>XANH LÁ</strong> trên mạch Wokwi). Khi tủ báo đã đóng, hệ thống tự chuyển đơn sang chờ nhận và gửi OTP cho người nhận.
             </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs">Đã đóng cửa mà màn hình không đổi?</span>
+              {confirmButton}
+            </div>
           </div>
         )}
 
@@ -187,27 +272,45 @@ export default function ScreenS8ConfirmDropoff({
           <div className={`p-5 rounded-xl border-2 space-y-3 ${t.alertError}`}>
             <div className="flex items-center gap-2 font-bold">
               <AlertTriangle className="w-5 h-5" aria-hidden="true" />
-              Quá 10 giây không nhận được door_opened từ tủ {pendingDelivery.lockerId}
+              Quá 10 giây tủ {pendingDelivery.lockerId} chưa báo mở cửa
             </div>
             <p className="text-xs">
-              Kiểm tra xem tab Wokwi của tủ {pendingDelivery.lockerId} có đang bấm Play không. Nếu bạn đang test không cần Wokwi, có thể bấm nút xác nhận thủ công bên dưới:
+              Kiểm tra tủ có đang hoạt động không (tab Wokwi của tủ phải đang bấm Play), rồi bấm mở lại. Nếu tủ vẫn không mở, hãy hủy đơn và gửi ở tủ khác.
             </p>
-            <button
-              type="button"
-              disabled={manualLoading}
-              onClick={handleFallbackMarkReady}
-              className={`min-h-[44px] px-4 py-2 text-xs font-bold cursor-pointer ${t.blueBtn}`}
-            >
-              {manualLoading ? 'Đang xử lý...' : 'Xác nhận đã bỏ hàng xong (chuyển READY + sinh OTP)'}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              {reopenButton}
+              {cancelButton}
+            </div>
           </div>
         )}
 
-        {cmdStatus === 'CLOSED' && (
+        {cmdStatus === 'FAULT' && (
+          <div className={`p-5 rounded-xl border-2 space-y-3 ${t.alertError}`}>
+            <div className="flex items-center gap-2 font-bold">
+              <AlertTriangle className="w-5 h-5" aria-hidden="true" />
+              Tủ báo lỗi ở ngăn #{pendingDelivery.compartmentNumber}
+            </div>
+            <p className="text-xs">
+              Nếu cửa đang mở và hàng đã ở trong ngăn, hãy đóng cửa lại rồi xác nhận. Nếu cửa không mở được, hãy hủy đơn và gửi lại để được cấp ngăn khác.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {confirmButton}
+              {cancelButton}
+            </div>
+          </div>
+        )}
+
+        {cmdStatus === 'CLOSED' && !isDone && (
+          <div className={`p-5 rounded-xl border-2 text-sm font-semibold ${t.alertInfo}`}>
+            Cửa đã đóng, đang phát hành mã OTP cho người nhận...
+          </div>
+        )}
+
+        {isDone && (
           <div className={`p-5 rounded-xl border-2 space-y-3 ${t.alertSuccess}`}>
             <div className="flex items-center gap-2 font-bold">
               <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
-              Gửi hàng thành công! Đơn #{pendingDelivery.id} đã chuyển READY và phát hành OTP đa kênh.
+              Gửi hàng thành công! Đơn #{pendingDelivery.id} đang chờ nhận, mã OTP đã được phát hành cho người nhận.
             </div>
             <div className="flex flex-wrap gap-3">
               <button

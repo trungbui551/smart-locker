@@ -6,6 +6,7 @@
  *   - Publish:   {prefix}locker/{LOCKER_ID}/otp/submit  -> Gửi 6 số OTP bấm trên bàn phím 4x4 + '#'
  *   - Publish:   {prefix}locker/{LOCKER_ID}/event       -> door_opened | door_closed | fault
  *   - Publish:   {prefix}locker/{LOCKER_ID}/heartbeat   -> Nhịp sống định kỳ
+ * File này giống hệt nhau ở locker-L01 và locker-L02, chỉ khác config.h.
  */
 
 #include <WiFi.h>
@@ -19,8 +20,10 @@
 #include <time.h>
 #include "config.h"
 
-// 6 đèn LED đại diện khóa điện 6 ngăn: 1-2 (Nhỏ), 3-4 (Vừa), 5-6 (Lớn)
-const int COMPARTMENT_PINS[6] = {13, 12, 14, 27, 26, 25};
+// Backend cho phép tối đa 9 ngăn mỗi tủ; mạch Wokwi có 6 đèn LED cho ngăn 1-6: 1-2 (Nhỏ), 3-4 (Vừa), 5-6 (Lớn)
+const int MAX_COMPARTMENTS = 9;
+const int LED_COUNT = 6;
+const int COMPARTMENT_PINS[LED_COUNT] = {13, 12, 14, 27, 26, 25};
 const int SERVO_PIN = 23;           // Động cơ Servo mô phỏng chốt khóa cơ (0° = khóa, 90° = mở)
 const int BTN_CLOSE_DOOR_PIN = 32;  // Nút xanh lá: cảm biến đóng cửa
 const int BTN_FAULT_PIN = 33;       // Nút đỏ: giả lập lỗi cửa (fault)
@@ -48,9 +51,31 @@ WiFiClient plainClient;
 WiFiClientSecure tlsClient;
 PubSubClient mqttClient;
 
-// Trạng thái ngăn đang mở và chuỗi OTP đang bấm trên bàn phím
-int activeCompartment = -1;
-String activeCorrelationId = "";
+// Trạng thái cửa của từng ngăn. Một ngăn đang mở có thể nhận thêm lệnh mở khác
+// (ví dụ nhân viên mở thủ công), nên giữ hết mã lệnh để báo đóng cửa cho đủ.
+const int MAX_IDS_PER_DOOR = 4;
+struct Door {
+  bool isOpen = false;
+  String correlationIds[MAX_IDS_PER_DOOR];
+  int idCount = 0;
+  unsigned long openedAtMs = 0;
+  bool alertSent = false;  // Đã báo "mở quá lâu" cho lần mở này chưa
+};
+Door doors[MAX_COMPARTMENTS + 1];  // Dùng chỉ số 1..9 trùng số ngăn
+int lastOpened = -1;               // Ngăn mở gần nhất: nút xanh/đỏ tác động lên ngăn này
+
+// Hàng đợi sự kiện: mất mạng thì giữ lại, có mạng gửi tiếp để Backend không bỏ sót
+struct PendingEvent {
+  const char* type;
+  int compartment;
+  String correlationId;
+  String ts;
+};
+const int MAX_PENDING_EVENTS = 20;
+PendingEvent pendingEvents[MAX_PENDING_EVENTS];
+int pendingCount = 0;
+
+// Chuỗi OTP đang bấm trên bàn phím
 String typedOtp = "";
 unsigned long lcdMessageUntilMs = 0;
 
@@ -74,18 +99,33 @@ void showLcd(const String& line1, const String& line2, unsigned long holdMs = 0)
   lcdMessageUntilMs = holdMs > 0 ? (millis() + holdMs) : 0;
 }
 
+// Danh sách ngăn đang mở, dạng "1,3" (rỗng nếu tất cả đã đóng)
+String openDoorList() {
+  String list = "";
+  for (int i = 1; i <= MAX_COMPARTMENTS; i++) {
+    if (!doors[i].isOpen) continue;
+    if (list.length() > 0) list += ",";
+    list += String(i);
+  }
+  return list;
+}
+
 void showIdleLcd() {
-  if (activeCompartment >= 1) {
-    showLcd("DANG MO NGAN #" + String(activeCompartment), "Bam nut XANH!");
-  } else if (typedOtp.length() > 0) {
+  String openList = openDoorList();
+  if (typedOtp.length() > 0) {
     String stars = "";
     for (unsigned int i = 0; i < typedOtp.length(); i++) stars += "*";
     showLcd("Nhap OTP + #:", stars + " (" + String(typedOtp.length()) + "/6)");
+  } else if (openList.length() > 0) {
+    showLcd("DANG MO #" + openList, "Bam nut XANH!");
+  } else if (!mqttClient.connected()) {
+    showLcd("MAT KET NOI", "Dang noi lai...");
   } else {
     showLcd("SmartLocker " + String(LOCKER_ID), "Nhap 6 so + #");
   }
 }
 
+// Giờ hiện tại dạng ISO-8601; chuỗi rỗng nếu tủ chưa đồng bộ được giờ
 String currentIsoTimestamp() {
   struct tm timeinfo;
   if (getLocalTime(&timeinfo, 10)) {
@@ -93,30 +133,63 @@ String currentIsoTimestamp() {
     strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &timeinfo);
     return String(buf);
   }
-  return "2026-11-22T00:00:00Z";
+  return "";
 }
 
-void publishEvent(const char* type, int compartment, const String& correlationId) {
-  StaticJsonDocument<256> doc;
-  doc["type"] = type;
-  doc["compartment"] = compartment;
-  if (correlationId.length() > 0) {
-    doc["correlationId"] = correlationId;
+// Đưa sự kiện vào hàng đợi, việc gửi do sendPendingEvents() lo
+void queueEvent(const char* type, int compartment, const String& correlationId) {
+  if (pendingCount == MAX_PENDING_EVENTS) {
+    // Hàng đợi đầy: bỏ sự kiện cũ nhất
+    for (int i = 1; i < pendingCount; i++) pendingEvents[i - 1] = pendingEvents[i];
+    pendingCount--;
   }
-  doc["ts"] = currentIsoTimestamp();
+  pendingEvents[pendingCount].type = type;
+  pendingEvents[pendingCount].compartment = compartment;
+  pendingEvents[pendingCount].correlationId = correlationId;
+  pendingEvents[pendingCount].ts = currentIsoTimestamp();
+  pendingCount++;
+}
 
-  String payload;
-  serializeJson(doc, payload);
-  bool ok = mqttClient.publish(topicEvent.c_str(), payload.c_str());
-  Serial.printf("[%s] Gui su kien %s (ngan #%d) -> %s\n", LOCKER_ID, type, compartment, ok ? "OK" : "LOI");
+// Báo cùng một sự kiện cho mọi lệnh mở đang gắn với ngăn (không có lệnh nào thì gửi không kèm mã lệnh)
+void queueEventForDoor(const char* type, int compartment) {
+  Door& door = doors[compartment];
+  if (door.idCount == 0) {
+    queueEvent(type, compartment, "");
+  }
+  for (int i = 0; i < door.idCount; i++) {
+    queueEvent(type, compartment, door.correlationIds[i]);
+  }
+}
+
+// Gửi lần lượt theo đúng thứ tự; gửi lỗi thì dừng lại, lần lặp sau thử tiếp
+void sendPendingEvents() {
+  while (pendingCount > 0 && mqttClient.connected()) {
+    PendingEvent& event = pendingEvents[0];
+    StaticJsonDocument<256> doc;
+    doc["type"] = event.type;
+    doc["compartment"] = event.compartment;
+    if (event.correlationId.length() > 0) doc["correlationId"] = event.correlationId;
+    if (event.ts.length() > 0) doc["ts"] = event.ts;
+
+    String payload;
+    serializeJson(doc, payload);
+    bool ok = mqttClient.publish(topicEvent.c_str(), payload.c_str());
+    Serial.printf("[%s] Gui su kien %s (ngan #%d) -> %s\n", LOCKER_ID, event.type, event.compartment, ok ? "OK" : "LOI, se gui lai");
+    if (!ok) return;
+
+    for (int i = 1; i < pendingCount; i++) pendingEvents[i - 1] = pendingEvents[i];
+    pendingCount--;
+  }
 }
 
 void publishHeartbeat() {
   StaticJsonDocument<128> doc;
-  doc["ts"] = currentIsoTimestamp();
+  String ts = currentIsoTimestamp();
+  if (ts.length() > 0) doc["ts"] = ts;
 
   String payload;
   serializeJson(doc, payload);
+  if (payload == "null") payload = "{}";
   bool ok = mqttClient.publish(topicHeartbeat.c_str(), payload.c_str());
   Serial.printf("[%s] Gui heartbeat -> %s\n", LOCKER_ID, ok ? "OK" : "LOI");
 }
@@ -128,14 +201,53 @@ void submitTypedOtp() {
   }
   StaticJsonDocument<128> doc;
   doc["otp"] = typedOtp;
-  doc["ts"] = currentIsoTimestamp();
+  String ts = currentIsoTimestamp();
+  if (ts.length() > 0) doc["ts"] = ts;
 
   String payload;
   serializeJson(doc, payload);
-  mqttClient.publish(topicOtpSubmit.c_str(), payload.c_str());
-  Serial.printf("[%s] Da gui OTP tu ban phim len Backend de kiem tra...\n", LOCKER_ID);
+  bool ok = mqttClient.connected() && mqttClient.publish(topicOtpSubmit.c_str(), payload.c_str());
   typedOtp = "";
-  showLcd("Dang kiem tra", "Vui long cho...", 3000);
+  if (ok) {
+    Serial.printf("[%s] Da gui OTP tu ban phim len Backend de kiem tra...\n", LOCKER_ID);
+    showLcd("Dang kiem tra", "Vui long cho...", 3000);
+  } else {
+    Serial.printf("[%s] Chua gui duoc OTP vi mat ket noi MQTT\n", LOCKER_ID);
+    showLcd("MAT KET NOI", "Thu lai sau", 3000);
+  }
+}
+
+// Mở khóa một ngăn: bật LED + xoay chốt Servo 90 độ
+void openDoor(int compartment, const String& correlationId) {
+  Door& door = doors[compartment];
+  if (!door.isOpen) {
+    door.isOpen = true;
+    door.idCount = 0;
+    door.alertSent = false;
+  }
+  door.openedAtMs = millis();
+  lastOpened = compartment;
+
+  // Nhớ mã lệnh (bỏ qua nếu Broker gửi lặp cùng một lệnh)
+  bool known = false;
+  for (int i = 0; i < door.idCount; i++) {
+    if (door.correlationIds[i] == correlationId) known = true;
+  }
+  if (!known && correlationId.length() > 0) {
+    if (door.idCount == MAX_IDS_PER_DOOR) {
+      for (int i = 1; i < door.idCount; i++) door.correlationIds[i - 1] = door.correlationIds[i];
+      door.idCount--;
+    }
+    door.correlationIds[door.idCount++] = correlationId;
+  }
+
+  if (compartment <= LED_COUNT) digitalWrite(COMPARTMENT_PINS[compartment - 1], HIGH);
+  lockServo.write(90);
+  typedOtp = "";
+
+  showLcd("MO NGAN #" + String(compartment) + "!", "Nho dong cua!", 3000);
+  Serial.printf("[%s] >>> DA MO NGAN #%d (Servo 90° + LED ON)!\n", LOCKER_ID, compartment);
+  queueEvent("door_opened", compartment, correlationId);
 }
 
 void onMqttMessage(char* topic, byte* payload, unsigned int length) {
@@ -164,21 +276,11 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   // Nhận lệnh mở ngăn từ Backend (cmd/open)
   int compartment = doc["compartment"] | -1;
   String correlationId = doc["correlationId"] | "";
-  if (compartment < 1 || compartment > 6) {
+  if (compartment < 1 || compartment > MAX_COMPARTMENTS) {
+    Serial.printf("[%s] Bo qua lenh mo ngan #%d (khong ton tai)\n", LOCKER_ID, compartment);
     return;
   }
-
-  // Bật đèn LED ngăn tương ứng + xoay chốt Servo 90 độ (MỞ KHÓA)
-  digitalWrite(COMPARTMENT_PINS[compartment - 1], HIGH);
-  lockServo.write(90);
-  activeCompartment = compartment;
-  activeCorrelationId = correlationId;
-  typedOtp = "";
-
-  showLcd("MO NGAN #" + String(compartment) + "!", "Dong cua khi xong");
-  Serial.printf("[%s] >>> DA MO NGAN #%d (Servo 90° + LED ON)!\n", LOCKER_ID, compartment);
-
-  publishEvent("door_opened", compartment, correlationId);
+  openDoor(compartment, correlationId);
 }
 
 void connectWifi() {
@@ -195,7 +297,7 @@ void connectWifi() {
 }
 
 bool connectMqtt() {
-  showLcd("Dang noi MQTT", "EMQX Cloud TLS...");
+  if (openDoorList().length() == 0) showLcd("Dang noi MQTT", MQTT_USE_TLS ? "Bao mat TLS..." : "Khong TLS...");
   String clientId = String("esp32-") + LOCKER_ID + "-" + String((uint32_t)ESP.getEfuseMac(), HEX);
 
   bool connected = strlen(MQTT_USER) > 0
@@ -211,42 +313,59 @@ bool connectMqtt() {
     showIdleLcd();
   } else {
     Serial.printf("[%s] Ket noi MQTT that bai (ma=%d)\n", LOCKER_ID, mqttClient.state());
-    showLcd("Loi ket noi MQTT", "Thu lai sau 5s");
+    showIdleLcd();
   }
   return connected;
 }
 
-void triggerDoorClosed() {
-  if (activeCompartment < 1) {
+// Đóng cửa một ngăn (nút xanh lá). Còn ngăn khác đang mở thì bấm tiếp để đóng ngăn đó.
+void closeDoor(int compartment) {
+  if (compartment < 1 || compartment > MAX_COMPARTMENTS || !doors[compartment].isOpen) {
     showLcd("Khong co ngan mo", "Nhap 6 so + #", 1500);
     return;
   }
-  int comp = activeCompartment;
-  String corr = activeCorrelationId;
+  queueEventForDoor("door_closed", compartment);
+  doors[compartment].isOpen = false;
+  doors[compartment].idCount = 0;
+  if (compartment <= LED_COUNT) digitalWrite(COMPARTMENT_PINS[compartment - 1], LOW);
 
-  // Tắt đèn LED + xoay chốt Servo về 0 độ (KHÓA LẠI)
-  digitalWrite(COMPARTMENT_PINS[comp - 1], LOW);
-  lockServo.write(0);
-  activeCompartment = -1;
-  activeCorrelationId = "";
+  // Chọn ngăn còn mở khác cho lần bấm sau; tất cả đã đóng thì mới xoay chốt Servo về 0 độ (KHÓA LẠI)
+  lastOpened = -1;
+  for (int i = 1; i <= MAX_COMPARTMENTS; i++) {
+    if (doors[i].isOpen) lastOpened = i;
+  }
+  if (lastOpened == -1) lockServo.write(0);
 
-  showLcd("DA DONG NGAN #" + String(comp), "Cam on quy khach", 2500);
-  Serial.printf("[%s] <<< DA DONG NGAN #%d (Servo 0° + LED OFF).\n", LOCKER_ID, comp);
-  publishEvent("door_closed", comp, corr);
+  String openList = openDoorList();
+  showLcd("DA DONG NGAN #" + String(compartment), openList.length() > 0 ? "Con mo: " + openList : "Cam on quy khach", 2500);
+  Serial.printf("[%s] <<< DA DONG NGAN #%d (LED OFF).\n", LOCKER_ID, compartment);
 }
 
+// Báo lỗi cửa (nút đỏ): ngăn đang mở gần nhất, hoặc ngăn 5 nếu không có ngăn nào mở
 void triggerDoorFault() {
-  int comp = activeCompartment >= 1 ? activeCompartment : 5;
+  int comp = lastOpened >= 1 ? lastOpened : 5;
   showLcd("CANH BAO LOI!", "Ngan #" + String(comp) + " fault", 3000);
   Serial.printf("[%s] !!! MO PHONG LOI CUA (FAULT) TAI NGAN #%d.\n", LOCKER_ID, comp);
-  publishEvent("fault", comp, activeCorrelationId);
+  queueEventForDoor("fault", comp);
+}
+
+// Cửa mở quá lâu không đóng lại: tự báo lỗi một lần để nhân viên vận hành kiểm tra
+void checkDoorsLeftOpen() {
+  for (int i = 1; i <= MAX_COMPARTMENTS; i++) {
+    if (!doors[i].isOpen || doors[i].alertSent) continue;
+    if (millis() - doors[i].openedAtMs < DOOR_OPEN_ALERT_MS) continue;
+    doors[i].alertSent = true;
+    showLcd("#" + String(i) + " CHUA DONG CUA", "Hay dong cua!", 5000);
+    Serial.printf("[%s] !!! NGAN #%d MO QUA LAU, BAO FAULT.\n", LOCKER_ID, i);
+    queueEventForDoor("fault", i);
+  }
 }
 
 void setup() {
   Serial.begin(115200);
   delay(200);
 
-  for (int i = 0; i < 6; i++) {
+  for (int i = 0; i < LED_COUNT; i++) {
     pinMode(COMPARTMENT_PINS[i], OUTPUT);
     digitalWrite(COMPARTMENT_PINS[i], LOW);
   }
@@ -285,15 +404,13 @@ void setup() {
 void loop() {
   unsigned long now = millis();
 
-  if (!mqttClient.connected()) {
-    if (now - lastReconnectAttemptMs > 5000) {
-      lastReconnectAttemptMs = now;
-      connectMqtt();
-    }
-    return;
+  // Mất kết nối thì thử nối lại mỗi 5 giây; các nút và bàn phím bên dưới vẫn hoạt động
+  if (mqttClient.connected()) {
+    mqttClient.loop();
+  } else if (now - lastReconnectAttemptMs > 5000) {
+    connectMqtt();
+    lastReconnectAttemptMs = millis();
   }
-
-  mqttClient.loop();
 
   // Quay lại màn hình chờ sau khi hết thời gian hiện thông báo tạm trên LCD
   if (lcdMessageUntilMs > 0 && now >= lcdMessageUntilMs) {
@@ -302,7 +419,7 @@ void loop() {
   }
 
   // Gửi heartbeat định kỳ
-  if (now - lastHeartbeatMs >= HEARTBEAT_INTERVAL_MS) {
+  if (mqttClient.connected() && now - lastHeartbeatMs >= HEARTBEAT_INTERVAL_MS) {
     lastHeartbeatMs = now;
     publishHeartbeat();
   }
@@ -326,7 +443,7 @@ void loop() {
   // Nút xanh lá: đóng cửa
   if (digitalRead(BTN_CLOSE_DOOR_PIN) == LOW && now - lastClosePressMs > 400) {
     lastClosePressMs = now;
-    triggerDoorClosed();
+    closeDoor(lastOpened);
   }
 
   // Nút đỏ: giả lập lỗi fault
@@ -335,11 +452,16 @@ void loop() {
     triggerDoorFault();
   }
 
-  // Hỗ trợ gõ lệnh trong Serial Monitor
+  // Hỗ trợ gõ lệnh trong Serial Monitor: "close" (ngăn mở gần nhất), "close 3" (đúng ngăn 3), "fault"
   if (Serial.available()) {
     String cmd = Serial.readStringUntil('\n');
     cmd.trim();
-    if (cmd.equalsIgnoreCase("close")) triggerDoorClosed();
-    else if (cmd.equalsIgnoreCase("fault")) triggerDoorFault();
+    cmd.toLowerCase();
+    if (cmd == "close") closeDoor(lastOpened);
+    else if (cmd.startsWith("close ")) closeDoor(cmd.substring(6).toInt());
+    else if (cmd == "fault") triggerDoorFault();
   }
+
+  checkDoorsLeftOpen();
+  sendPendingEvents();
 }

@@ -22,3 +22,6 @@
 
 // Chu kỳ gửi nhịp sống heartbeat (ms) — 5 giây để Wokwi chạy 50% tốc độ vẫn luôn ONLINE
 #define HEARTBEAT_INTERVAL_MS 5000
+
+// Cửa mở quá thời gian này (ms) mà chưa đóng thì tủ tự báo lỗi (fault) về Backend — 3 phút
+#define DOOR_OPEN_ALERT_MS 180000

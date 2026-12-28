@@ -7,7 +7,6 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
-import java.time.Instant;
 import java.util.List;
 
 /**
@@ -41,8 +40,8 @@ public class DemoLockerSeeder implements ApplicationRunner {
         locker.setId(id);
         locker.setName(name);
         locker.setLocation(location);
-        locker.setStatus(LockerStatus.ONLINE);
-        locker.setLastHeartbeatAt(Instant.now());
+        // Tủ chỉ ONLINE khi thiết bị thật gửi heartbeat đầu tiên
+        locker.setStatus(LockerStatus.OFFLINE);
         lockerRepository.save(locker);
 
         List<CompartmentSize> defaultSizes = List.of(

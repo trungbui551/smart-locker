@@ -7,7 +7,9 @@ import {
   Wrench,
 } from 'lucide-react';
 import { operatorApi } from '../api/client';
+import { COMPARTMENT_STATUS_LABELS, DELIVERY_STATUS_LABELS, HOLDING_STATUSES } from '../data/labels';
 import { getSizeLabel } from '../data/mockData';
+import { useCommandStatus } from '../hooks/useCommandStatus';
 
 function formatTime(iso) {
   if (!iso) return 'Chưa có nhịp sống';
@@ -19,7 +21,7 @@ function formatTime(iso) {
 }
 
 /**
- * Màn hình S11 — Sơ đồ Tủ & Ngăn trực quan (nối API thật: mở ngăn thủ công qua MQTT Wokwi & đổi trạng thái FAULT/FREE)
+ * Màn hình S11 — Sơ đồ Tủ & Ngăn trực quan (nối API thật: mở ngăn thủ công qua MQTT Wokwi & đánh dấu lỗi / khôi phục ngăn)
  */
 export default function ScreenS11LockerMap({
   theme: t,
@@ -42,9 +44,20 @@ export default function ScreenS11LockerMap({
         (d) =>
           d.lockerId === locker.id &&
           d.compartmentNumber === comp.number &&
-          (d.status === 'READY' || d.status === 'STORING' || d.status === 'EXPIRED')
+          HOLDING_STATUSES.includes(d.status)
       )
     : null;
+
+  // Theo dõi kết quả lệnh mở thủ công để báo cho nhân viên biết tủ có thật sự mở hay không
+  const [openCommand, setOpenCommand] = useState(null);
+  useCommandStatus(openCommand?.correlationId, (cmd) => {
+    const place = `${cmd.lockerId} · Ngăn #${cmd.compartmentNumber}`;
+    if (cmd.status === 'OPENED') setFeedback({ type: 'success', text: `${place} đã mở. Nhớ đóng cửa lại sau khi xử lý xong.` });
+    if (cmd.status === 'CLOSED') setFeedback({ type: 'success', text: `${place} đã đóng cửa lại.` });
+    if (cmd.status === 'TIMED_OUT') setFeedback({ type: 'error', text: `Quá 10 giây ${place} chưa báo mở cửa. Hãy kiểm tra tủ.` });
+    if (cmd.status === 'FAULT') setFeedback({ type: 'error', text: `Tủ báo lỗi tại ${place}.` });
+    if (cmd.status !== 'OPENED') onRefresh();
+  });
 
   const handleManualOpenSubmit = async (e) => {
     e.preventDefault();
@@ -59,8 +72,9 @@ export default function ScreenS11LockerMap({
       const cmd = await operatorApi.manualOpen(locker.id, comp.number, reason.trim());
       setFeedback({
         type: 'success',
-        text: `Đã gửi lệnh mở thủ công ${locker.id} · Ngăn #${comp.number} tới tủ Wokwi (mã lệnh: ${cmd.correlationId.slice(0, 8)}...) và ghi Nhật ký (S13).`,
+        text: `Đã gửi lệnh mở thủ công ${locker.id} · Ngăn #${comp.number} và ghi Nhật ký (S13). Đang chờ tủ phản hồi...`,
       });
+      setOpenCommand(cmd);
       setReason('');
       onRefresh();
     } catch (err) {
@@ -70,16 +84,19 @@ export default function ScreenS11LockerMap({
     }
   };
 
+  const restoredStatus = linkedOrder ? 'OCCUPIED' : 'FREE';
+
   const handleToggleFault = async () => {
     if (!locker || !comp) return;
-    const nextStatus = comp.status === 'FAULT' ? 'FREE' : 'FAULT';
+    // Ngăn vẫn còn hàng thì khôi phục về "đang chứa hàng", không được về trống
+    const nextStatus = comp.status === 'FAULT' ? restoredStatus : 'FAULT';
     setSubmitting(true);
     setFeedback(null);
     try {
       await operatorApi.updateCompartmentStatus(locker.id, comp.number, nextStatus);
       setFeedback({
         type: 'success',
-        text: `Đã cập nhật ${locker.id} · Ngăn #${comp.number} sang ${nextStatus} và ghi Nhật ký (S13).`,
+        text: `Đã cập nhật ${locker.id} · Ngăn #${comp.number} sang "${COMPARTMENT_STATUS_LABELS[nextStatus]}" và ghi Nhật ký (S13).`,
       });
       onRefresh();
     } catch (err) {
@@ -148,7 +165,7 @@ export default function ScreenS11LockerMap({
             <div>
               <h2 className={`text-lg font-bold ${t.heading}`}>{locker.name}</h2>
               <p className={`text-xs ${t.mutedText}`}>
-                {locker.location} · Nhịp cuối: {formatTime(locker.lastHeartbeatAt)}
+                {locker.location || 'Chưa cập nhật vị trí'} · Nhịp cuối: {formatTime(locker.lastHeartbeatAt)}
               </p>
             </div>
             <span
@@ -162,13 +179,13 @@ export default function ScreenS11LockerMap({
 
           <div className="flex flex-wrap gap-3 text-xs">
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 h-3 rounded bg-emerald-600" /> Trống (FREE)
+              <span className="w-3 h-3 rounded bg-emerald-600" /> Trống
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 h-3 rounded bg-[#172554]" /> Đang chứa (OCCUPIED)
+              <span className="w-3 h-3 rounded bg-[#172554]" /> Đang chứa hàng
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 h-3 rounded bg-rose-600" /> Lỗi cửa (FAULT)
+              <span className="w-3 h-3 rounded bg-rose-600" /> Báo lỗi
             </span>
           </div>
 
@@ -202,11 +219,7 @@ export default function ScreenS11LockerMap({
                     </span>
                   </div>
                   <div className="text-xs font-semibold mt-2">
-                    {c.status === 'FREE'
-                      ? 'Trống'
-                      : c.status === 'OCCUPIED'
-                      ? 'Đang chứa hàng'
-                      : 'Lỗi cảm biến'}
+                    {COMPARTMENT_STATUS_LABELS[c.status] || c.status}
                   </div>
                 </button>
               );
@@ -220,7 +233,7 @@ export default function ScreenS11LockerMap({
 
           {!comp ? (
             <div className={`${t.subCard} p-6 text-center text-xs ${t.mutedText}`}>
-              Hãy bấm vào một ô ngăn bất kỳ trên sơ đồ để xem chi tiết, gửi lệnh mở thủ công tới Wokwi hoặc xử lý lỗi.
+              Hãy bấm vào một ô ngăn bất kỳ trên sơ đồ để xem chi tiết, mở thủ công hoặc xử lý lỗi.
             </div>
           ) : (
             <div className="space-y-4">
@@ -242,20 +255,20 @@ export default function ScreenS11LockerMap({
                       : t.badgeError
                   }`}
                 >
-                  {comp.status}
+                  {COMPARTMENT_STATUS_LABELS[comp.status] || comp.status}
                 </span>
               </div>
 
               {linkedOrder && (
                 <div className={`${t.subCard} p-3.5 text-xs space-y-1`}>
                   <div className={`font-bold ${t.heading}`}>
-                    Đơn hàng đang chứa: #{linkedOrder.id} ({linkedOrder.status})
+                    Đơn hàng đang chứa: #{linkedOrder.id} ({DELIVERY_STATUS_LABELS[linkedOrder.status]})
                   </div>
                   <div className={t.bodyText}>
-                    Người nhận: {linkedOrder.recipientName} ({linkedOrder.recipientUsername})
+                    Người nhận: {linkedOrder.recipientFullName} ({linkedOrder.recipientUsername})
                   </div>
                   <div className={t.mutedText}>
-                    Shipper: {linkedOrder.courierName}
+                    Shipper: {linkedOrder.courierFullName}
                   </div>
                 </div>
               )}
@@ -268,6 +281,7 @@ export default function ScreenS11LockerMap({
                   <input
                     id="manual-reason"
                     type="text"
+                    maxLength={200}
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
                     placeholder="VD: Hỗ trợ khách kẹt cửa / Thu hồi hàng quá hạn"
@@ -284,7 +298,7 @@ export default function ScreenS11LockerMap({
                     ? 'Tủ đang Offline — không thể mở'
                     : submitting
                     ? 'Đang gửi lệnh MQTT...'
-                    : 'Mở ngăn thủ công (gửi MQTT thật)'}
+                    : 'Mở ngăn thủ công'}
                 </button>
               </form>
 
@@ -297,12 +311,12 @@ export default function ScreenS11LockerMap({
                 {comp.status === 'FAULT' ? (
                   <>
                     <CheckCircle2 className="w-4 h-4 text-emerald-700" aria-hidden="true" />
-                    Khôi phục ngăn về Trống (FREE)
+                    Đã sửa xong — khôi phục về "{COMPARTMENT_STATUS_LABELS[restoredStatus]}"
                   </>
                 ) : (
                   <>
                     <Wrench className="w-4 h-4 text-rose-700" aria-hidden="true" />
-                    Đánh dấu ngăn bị Lỗi (FAULT)
+                    Đánh dấu ngăn bị lỗi (ngừng cấp cho đơn mới)
                   </>
                 )}
               </button>
@@ -313,7 +327,11 @@ export default function ScreenS11LockerMap({
                     feedback.type === 'error' ? t.alertError : t.alertSuccess
                   }`}
                 >
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  {feedback.type === 'error' ? (
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  )}
                   <span>{feedback.text}</span>
                 </div>
               )}

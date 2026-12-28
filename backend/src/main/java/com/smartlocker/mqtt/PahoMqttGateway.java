@@ -2,10 +2,9 @@ package com.smartlocker.mqtt;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken;
-import org.eclipse.paho.client.mqttv3.MqttCallbackExtended;
+import org.eclipse.paho.client.mqttv3.MqttCallback;
 import org.eclipse.paho.client.mqttv3.MqttClient;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
 import org.eclipse.paho.client.mqttv3.MqttException;
@@ -15,13 +14,18 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * Kết nối MQTT thực tế bằng Eclipse Paho MQTTv3 tới Mosquitto (local hoặc broker online có xác thực).
@@ -29,7 +33,7 @@ import java.util.UUID;
  */
 @Component
 @ConditionalOnProperty(name = "app.mqtt.enabled", havingValue = "true", matchIfMissing = true)
-public class PahoMqttGateway implements MqttPublisher, MqttCallbackExtended {
+public class PahoMqttGateway implements MqttPublisher, MqttCallback {
 
     private static final Logger log = LoggerFactory.getLogger(PahoMqttGateway.class);
 
@@ -40,7 +44,12 @@ public class PahoMqttGateway implements MqttPublisher, MqttCallbackExtended {
     private final String password;
     private final String topicPrefix;
 
-    private MqttClient client;
+    // Xử lý tin nhắn trên 1 luồng riêng, đúng thứ tự nhận được. Không xử lý ngay trong luồng nhận tin của Paho
+    // vì luồng đó mà gửi lệnh (trả lời bàn phím OTP) thì sẽ tự chờ chính mình.
+    private final ExecutorService messageExecutor =
+            Executors.newSingleThreadExecutor(r -> new Thread(r, "mqtt-events"));
+
+    private volatile MqttClient client;
 
     public PahoMqttGateway(
             @Lazy MqttEventHandler eventHandler,
@@ -58,7 +67,11 @@ public class PahoMqttGateway implements MqttPublisher, MqttCallbackExtended {
         this.topicPrefix = normalizePrefix(topicPrefix);
     }
 
-    @PostConstruct
+    /**
+     * Chỉ kết nối khi Backend đã khởi động xong. Kết nối sớm hơn thì tin nhắn của tủ có thể tới lúc
+     * các thành phần xử lý chưa tạo xong, làm luồng nhận tin bị kẹt và mọi tủ hiện OFFLINE mãi.
+     */
+    @EventListener(ApplicationReadyEvent.class)
     public void start() {
         connectAndSubscribe();
     }
@@ -78,19 +91,17 @@ public class PahoMqttGateway implements MqttPublisher, MqttCallbackExtended {
         if (isConnected()) {
             return;
         }
+        closeQuietly();
         try {
-            if (client != null) {
-                try {
-                    client.close(true);
-                } catch (Exception ignored) {
-                }
-            }
             String clientId = "smart-locker-backend-" + UUID.randomUUID().toString().substring(0, 8);
             client = new MqttClient(brokerUrl, clientId, new MemoryPersistence());
             client.setCallback(this);
+            // Không chờ vô hạn khi mạng chập chờn
+            client.setTimeToWait(10_000);
 
             MqttConnectOptions options = new MqttConnectOptions();
-            options.setAutomaticReconnect(true);
+            // Việc nối lại do ensureConnected() đảm nhiệm, tránh 2 cơ chế cùng nối lại một lúc
+            options.setAutomaticReconnect(false);
             options.setCleanSession(true);
             options.setConnectionTimeout(10);
             options.setKeepAliveInterval(30);
@@ -104,27 +115,38 @@ public class PahoMqttGateway implements MqttPublisher, MqttCallbackExtended {
             log.info("Da ket noi MQTT broker tai {} (prefix='{}')", brokerUrl, topicPrefix);
         } catch (Exception ex) {
             log.warn("Chua ket noi duoc MQTT broker tai {}: {} (se tu ket noi lai sau 10s)", brokerUrl, ex.getMessage());
+            // Nối được nhưng đăng ký nhận tin thất bại thì cũng phải ngắt để lần sau làm lại từ đầu
+            closeQuietly();
         }
     }
 
     @PreDestroy
     public void stop() {
-        if (client != null) {
-            try {
-                if (client.isConnected()) {
-                    client.disconnect();
-                }
-                client.close();
-            } catch (MqttException ignored) {
-            }
+        messageExecutor.shutdown();
+        closeQuietly();
+    }
+
+    private synchronized void closeQuietly() {
+        if (client == null) {
+            return;
         }
+        try {
+            if (client.isConnected()) {
+                client.disconnect(2_000);
+            }
+        } catch (MqttException ex) {
+            log.debug("Loi khi ngat ket noi MQTT: {}", ex.getMessage());
+        }
+        try {
+            client.close(true);
+        } catch (MqttException ex) {
+            log.debug("Loi khi dong MQTT client: {}", ex.getMessage());
+        }
+        client = null;
     }
 
     @Override
     public void publishOpenCommand(String lockerId, int compartmentNumber, String correlationId) {
-        if (!isConnected()) {
-            throw new IllegalStateException("Mất kết nối MQTT tới hệ thống tủ khóa. Vui lòng thử lại sau.");
-        }
         try {
             String topic = topicPrefix + "locker/" + lockerId + "/cmd/open";
             String payload = objectMapper.writeValueAsString(Map.of(
@@ -136,7 +158,8 @@ public class PahoMqttGateway implements MqttPublisher, MqttCallbackExtended {
             client.publish(topic, msg);
             log.info("Da gui MQTT {} -> {}", topic, payload);
         } catch (Exception ex) {
-            throw new IllegalStateException("Không thể gửi lệnh mở tủ qua MQTT: " + ex.getMessage(), ex);
+            // Lệnh đã lưu trong CSDL: không thấy door_opened thì sau 10 giây sẽ tự chuyển TIMED_OUT và báo người dùng
+            log.error("Khong the gui lenh mo tu {} #{} qua MQTT: {}", lockerId, compartmentNumber, ex.getMessage());
         }
     }
 
@@ -162,16 +185,8 @@ public class PahoMqttGateway implements MqttPublisher, MqttCallbackExtended {
 
     @Override
     public boolean isConnected() {
-        return client != null && client.isConnected();
-    }
-
-    @Override
-    public void connectComplete(boolean reconnect, String serverURI) {
-        if (reconnect) {
-            log.info("Da tu ket noi lai MQTT broker {}", serverURI);
-            // Chạy subscribe trên luồng riêng để tránh deadlock luồng callback của Eclipse Paho v3
-            new Thread(this::subscribeTopics, "mqtt-resubscribe").start();
-        }
+        MqttClient current = client;
+        return current != null && current.isConnected();
     }
 
     @Override
@@ -181,15 +196,26 @@ public class PahoMqttGateway implements MqttPublisher, MqttCallbackExtended {
 
     @Override
     public void messageArrived(String topic, MqttMessage message) {
+        byte[] payload = message.getPayload();
         try {
-            String stripped = topicPrefix.isEmpty() ? topic : topic.replaceFirst("^" + topicPrefix, "");
-            String[] parts = stripped.split("/");
+            messageExecutor.execute(() -> processMessage(topic, payload));
+        } catch (RejectedExecutionException ex) {
+            log.warn("May chu dang tat, bo qua tin nhan MQTT tren topic {}", topic);
+        }
+    }
+
+    private void processMessage(String topic, byte[] payload) {
+        try {
+            if (!topic.startsWith(topicPrefix)) {
+                return;
+            }
+            String[] parts = topic.substring(topicPrefix.length()).split("/");
             if (parts.length < 3 || !"locker".equals(parts[0])) {
                 return;
             }
             String lockerId = parts[1];
             String channel = parts[2];
-            String raw = new String(message.getPayload(), StandardCharsets.UTF_8).replace("\uFEFF", "").trim();
+            String raw = new String(payload, StandardCharsets.UTF_8).replace("\uFEFF", "").trim();
 
             if (parts.length == 3 && "heartbeat".equals(channel)) {
                 eventHandler.handleHeartbeat(lockerId);
@@ -205,7 +231,7 @@ public class PahoMqttGateway implements MqttPublisher, MqttCallbackExtended {
                 eventHandler.handleKeypadOtpSubmit(lockerId, otp);
             }
         } catch (Exception ex) {
-            log.error("Loi xu ly tin nhan MQTT tren topic {}: {}", topic, ex.getMessage());
+            log.error("Loi xu ly tin nhan MQTT tren topic {}", topic, ex);
         }
     }
 
@@ -214,17 +240,10 @@ public class PahoMqttGateway implements MqttPublisher, MqttCallbackExtended {
         // Không cần xử lý thêm
     }
 
-    private void subscribeTopics() {
-        if (!isConnected()) {
-            return;
-        }
-        try {
-            client.subscribe(topicPrefix + "locker/+/event", 1);
-            client.subscribe(topicPrefix + "locker/+/heartbeat", 0);
-            client.subscribe(topicPrefix + "locker/+/otp/submit", 1);
-        } catch (MqttException ex) {
-            log.error("Khong the subscribe MQTT topic: {}", ex.getMessage());
-        }
+    private void subscribeTopics() throws MqttException {
+        client.subscribe(topicPrefix + "locker/+/event", 1);
+        client.subscribe(topicPrefix + "locker/+/heartbeat", 0);
+        client.subscribe(topicPrefix + "locker/+/otp/submit", 1);
     }
 
     // Chuẩn hóa địa chỉ broker: tự thêm ssl:// cho cổng 8883 hoặc đổi mqtts:// -> ssl:// cho Eclipse Paho
