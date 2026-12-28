@@ -10,12 +10,13 @@ import {
   History,
   KeyRound,
   LogIn,
+  LogOut,
   Mail,
-  Monitor,
   Package,
   PackagePlus,
+  Radio,
   Settings,
-  Smartphone,
+  ShieldCheck,
   User,
   UserPlus,
   Users,
@@ -88,10 +89,10 @@ const ALL_ROLE_GROUPS = [
     label: 'Vận hành (S10–S13)',
     defaultScreen: 'S10',
     screens: [
-      { id: 'S10', shortLabel: 'S10 · H.thống', label: 'S10 · Trạng thái hệ thống', title: 'Quản lý trạng thái hệ thống', Icon: Activity },
-      { id: 'S11', shortLabel: 'S11 · Sơ đồ', label: 'S11 · Sơ đồ Tủ & Ngăn', title: 'Danh sách tủ & Sơ đồ ngăn trực quan', Icon: Grid2x2 },
-      { id: 'S12', shortLabel: 'S12 · Sự cố', label: 'S12 · Đơn & Sự cố', title: 'Quản lý đơn hàng & Hỗ trợ sự cố', Icon: ClipboardList },
-      { id: 'S13', shortLabel: 'S13 · Log', label: 'S13 · Nhật ký thao tác', title: 'Nhật ký thao tác (Audit Log)', Icon: FileText },
+      { id: 'S10', shortLabel: 'Hệ thống', label: 'Hệ thống', title: 'Quản lý trạng thái hệ thống', Icon: Activity },
+      { id: 'S11', shortLabel: 'Sơ đồ tủ', label: 'Sơ đồ tủ', title: 'Danh sách tủ & Sơ đồ ngăn trực quan', Icon: Grid2x2 },
+      { id: 'S12', shortLabel: 'Đơn & Sự cố', label: 'Đơn & Sự cố', title: 'Quản lý đơn hàng & Hỗ trợ sự cố', Icon: ClipboardList },
+      { id: 'S13', shortLabel: 'Nhật ký', label: 'Nhật ký', title: 'Nhật ký thao tác (Audit Log)', Icon: FileText },
     ],
   },
   {
@@ -99,8 +100,8 @@ const ALL_ROLE_GROUPS = [
     label: 'Admin (S14–S15)',
     defaultScreen: 'S14',
     screens: [
-      { id: 'S14', shortLabel: 'S14 · User', label: 'S14 · Tài khoản', title: 'Quản lý tài khoản người dùng', Icon: Users },
-      { id: 'S15', shortLabel: 'S15 · Tủ/Ngăn', label: 'S15 · Cấu hình Tủ', title: 'Quản lý cấu hình Tủ & Ngăn', Icon: Settings },
+      { id: 'S14', shortLabel: 'Tài khoản', label: 'Tài khoản', title: 'Quản lý tài khoản người dùng', Icon: Users },
+      { id: 'S15', shortLabel: 'Cấu hình tủ', label: 'Cấu hình tủ', title: 'Quản lý cấu hình Tủ & Ngăn', Icon: Settings },
     ],
   },
 ];
@@ -137,9 +138,24 @@ function getDefaultScreenForRole(role) {
   return 'S1';
 }
 
+function getAllowedNavScreens(role) {
+  const byId = Object.fromEntries(ALL_ROLE_GROUPS.flatMap((g) => g.screens).map((s) => [s.id, s]));
+  if (!role) {
+    return IS_DESKTOP_APP ? [byId.S1, byId.S3, byId.S4] : [byId.S1, byId.S2, byId.S3, byId.S4];
+  }
+  if (role === 'RECIPIENT') return [byId.S5, byId.S6, byId.S4];
+  if (role === 'COURIER') return [byId.S7, byId.S8, byId.S9, byId.S4];
+  if (role === 'OPERATOR') return [byId.S10, byId.S11, byId.S12, byId.S13];
+  if (role === 'ADMIN') {
+    return IS_MOBILE_APP
+      ? [byId.S4]
+      : [byId.S10, byId.S11, byId.S12, byId.S13, byId.S14, byId.S15];
+  }
+  return [byId.S1, byId.S4];
+}
+
 export default function App() {
   const theme = DESIGN_THEMES.navyWarm3d;
-  const [viewportMode, setViewportMode] = useState('desktop');
 
   // === DỮ LIỆU THẬT 100% TỪ BACKEND (đủ 15 màn hình S1–S15) ===
   const [currentUser, setCurrentUser] = useState(() => (getSavedToken() ? getSavedUser() : null));
@@ -171,6 +187,7 @@ export default function App() {
 
   const activeGroup = findGroupByScreen(activeScreen);
   const activeScreenMeta = activeGroup.screens.find((s) => s.id === activeScreen);
+  const navScreens = getAllowedNavScreens(currentUser?.role);
 
   // Kết quả trả về muộn của tài khoản cũ phải bị bỏ qua sau khi đã đổi tài khoản
   const isStale = (token) => token !== getSavedToken();
@@ -400,140 +417,123 @@ export default function App() {
     return '';
   })();
 
+  const isAuthShowcase = !IS_MOBILE_APP && ['S1', 'S2', 'S3'].includes(activeScreen);
+
   return (
-    <div className={`min-h-screen flex flex-col transition-colors duration-200 ${viewportMode === 'mobile' ? 'pb-6' : 'pb-20 md:pb-10'} ${theme.pageBg}`}>
-      {/* Thanh duyệt nhanh nhóm vai trò: ẩn hẳn trên App Android để giao diện gọn như app gốc */}
-      {!IS_MOBILE_APP && (
-      <div className="bg-[#0B1120] text-blue-100 border-b border-blue-950 px-4 py-2">
-        <div className="max-w-6xl mx-auto flex flex-col lg:flex-row lg:items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {ROLE_GROUPS.map((g) => {
-              const isCurrentGroup = activeGroup.key === g.key;
-              return (
-                <button
-                  key={g.key}
-                  type="button"
-                  onClick={() => setActiveScreen(g.defaultScreen)}
-                  className={`min-h-[34px] px-3 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
-                    isCurrentGroup
-                      ? 'bg-[#EA580C] text-white shadow-sm'
-                      : 'bg-[#172554] text-blue-200 hover:text-white border border-blue-900'
-                  }`}
-                >
-                  {g.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {!IS_DESKTOP_APP && (
-          <div className="inline-flex rounded-lg bg-[#172554] border border-blue-900 p-0.5 self-start lg:self-auto shrink-0">
-            <button
-              type="button"
-              onClick={() => setViewportMode('desktop')}
-              className={`px-2.5 py-1 rounded-md inline-flex items-center gap-1 font-semibold cursor-pointer ${
-                viewportMode === 'desktop' ? 'bg-[#EA580C] text-white' : 'text-blue-200 hover:text-white'
-              }`}
-            >
-              <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
-              Máy tính
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewportMode('mobile')}
-              className={`px-2.5 py-1 rounded-md inline-flex items-center gap-1 font-semibold cursor-pointer ${
-                viewportMode === 'mobile' ? 'bg-[#EA580C] text-white' : 'text-blue-200 hover:text-white'
-              }`}
-            >
-              <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
-              Điện thoại
-            </button>
-          </div>
-          )}
-        </div>
-      </div>
-      )}
-
+    <div className={`min-h-screen flex flex-col transition-colors duration-200 pb-16 lg:pb-0 ${theme.pageBg}`}>
       {/* Khung ứng dụng chính có @container */}
-      <div
-        className={`@container flex-1 flex flex-col mx-auto w-full transition-all duration-200 ${
-          viewportMode === 'mobile'
-            ? `max-w-[400px] h-[780px] max-h-[82vh] my-4 rounded-[32px] border-4 border-slate-800 shadow-2xl overflow-hidden ${theme.pageBg}`
-            : ''
-        }`}
-      >
-        {/* Header Navy Đậm */}
-        <header className={`sticky top-0 z-20 shrink-0 backdrop-blur ${theme.headerBg}`}>
-          <div className="max-w-6xl mx-auto px-4 @2xl:px-6 h-16 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
+      <div className="@container flex-1 flex flex-col mx-auto w-full">
+        {/* Header Website Navy Đậm — gọn 1 dòng, không tràn thanh cuộn */}
+        <header className={`sticky top-0 z-30 shrink-0 backdrop-blur ${theme.headerBg}`}>
+          <div className="max-w-7xl mx-auto px-4 lg:px-6 h-16 flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setActiveScreen(currentUser ? getDefaultScreenForRole(currentUser.role) : 'S1')}
+              className="tap-spring flex items-center gap-2.5 min-w-0 text-left cursor-pointer shrink-0"
+            >
               <img
                 src="/logo.png"
                 alt="Logo Smart Locker"
-                className="w-10 h-10 object-contain shrink-0 drop-shadow-sm"
+                className="w-9 h-9 object-contain shrink-0 drop-shadow-sm"
               />
               <div className="min-w-0">
                 <div className={`font-extrabold text-base leading-tight truncate ${theme.headerHeading}`}>Smart Locker</div>
-                <div className={`text-xs truncate ${theme.headerMuted}`}>15 màn hình · Kết nối Backend &amp; Wokwi thật</div>
+                <div className={`text-[11px] truncate hidden sm:block ${theme.headerMuted}`}>Cổng dịch vụ tủ khóa thông minh</div>
               </div>
-            </div>
-
-            {viewportMode === 'desktop' && (
-              <nav className="hidden @4xl:flex items-center gap-1.5" aria-label="Điều hướng màn hình">
-                {activeGroup.screens.map(({ id, label, Icon }) => {
-                  const isActive = activeScreen === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setActiveScreen(id)}
-                      className={`min-h-[40px] px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer ${
-                        isActive ? theme.navActive : theme.navIdle
-                      }`}
-                    >
-                      <Icon className="w-4 h-4" aria-hidden="true" />
-                      <span>{label}</span>
-                    </button>
-                  );
-                })}
-              </nav>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setActiveScreen(currentUser ? 'S4' : 'S1')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold shrink-0 cursor-pointer ${theme.headerPill}`}
-            >
-              <Box className="w-3.5 h-3.5" aria-hidden="true" />
-              {currentUser ? ROLE_LABELS[currentUser.role] || currentUser.role : 'Đăng nhập'}
             </button>
+
+            {/* Thanh menu ngang Website (hiển thị từ lg: 1024px trở lên, đủ chỗ cho cả 6 mục Admin không tràn) */}
+            <nav className="hidden lg:flex items-center gap-1" aria-label="Điều hướng màn hình">
+              {navScreens.map(({ id, label, Icon }) => {
+                const isActive = activeScreen === id;
+                const cleanLabel = label.replace(/^S\d+\s*·\s*/, '');
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setActiveScreen(id)}
+                    className={`min-h-[38px] px-2.5 xl:px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                      isActive ? theme.navActive : theme.navIdle
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span className="whitespace-nowrap">{cleanLabel}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Khu vực tài khoản bên phải header */}
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setActiveScreen(currentUser ? 'S4' : 'S1')}
+                className={`tap-spring inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${theme.headerPill}`}
+              >
+                <Box className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="max-w-[110px] truncate">
+                  {currentUser ? ROLE_LABELS[currentUser.role] || currentUser.role : 'Đăng nhập'}
+                </span>
+              </button>
+
+              {currentUser && (
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  title="Đăng xuất"
+                  className="tap-spring hidden lg:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-semibold bg-white/10 hover:bg-rose-600 text-blue-100 hover:text-white transition-colors cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Thoát</span>
+                </button>
+              )}
+            </div>
           </div>
         </header>
 
-        {/* Nội dung chính */}
-        <main
-          className={`flex-1 max-w-6xl w-full mx-auto px-4 @2xl:px-6 py-5 space-y-5 ${
-            viewportMode === 'mobile' ? 'overflow-y-auto' : ''
-          }`}
-        >
-          <div className="flex flex-col @2xl:flex-row @2xl:items-end justify-between gap-2">
-            <div>
-              <span className={`text-xs font-bold uppercase tracking-wider ${theme.accentText}`}>
-                {activeGroup.label} · {activeScreen}
-              </span>
-              <h1 className={`text-xl @2xl:text-2xl font-extrabold tracking-tight mt-0.5 ${theme.heading}`}>
-                {activeScreenMeta?.title}
-              </h1>
+        {/* Thanh Breadcrumb & Trạng thái trang (chỉ hiện trên màn hình rộng >= 1024px để không bị xuống dòng chật chội) */}
+        {!IS_MOBILE_APP && !isAuthShowcase && (
+          <div className="hidden lg:block bg-[#FFFDF9] border-b border-[#E2D9CC]">
+            <div className="max-w-7xl mx-auto px-6 py-2.5 flex items-center justify-between gap-4 text-xs">
+              <div className="flex items-center gap-2 text-[#475569] whitespace-nowrap">
+                <span className="font-semibold text-[#172554]">Smart Locker</span>
+                <span>/</span>
+                <span className="font-semibold text-[#EA580C]">
+                  {activeGroup.label.replace(/\s*\(S\d+[–-]S\d+\)/, '')}
+                </span>
+                <span>/</span>
+                <span className="text-[#1E293B] font-medium">{activeScreenMeta?.title}</span>
+              </div>
+              <div className="flex items-center gap-3 text-[#475569] whitespace-nowrap">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                  <span>Hệ thống sẵn sàng</span>
+                </span>
+                {currentUser && (
+                  <span>
+                    Tài khoản: <strong className="text-[#172554]">{currentUser.fullName}</strong> ({currentUser.username})
+                  </span>
+                )}
+              </div>
             </div>
-            <p className={`text-xs hidden @2xl:block ${theme.mutedText}`}>
-              {currentUser ? (
-                <>
-                  Đang đăng nhập: <strong>{currentUser.fullName}</strong> ({currentUser.username})
-                </>
-              ) : (
-                'Chưa đăng nhập'
-              )}
-            </p>
           </div>
+        )}
+
+        {/* Nội dung chính với hiệu ứng chuyển cảnh vật lý lò xo */}
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 @2xl:px-6 py-6">
+          <div key={activeScreen} className="space-y-6 animate-screen-enter">
+          {!isAuthShowcase && (
+            <div className="flex flex-col @2xl:flex-row @2xl:items-end justify-between gap-2">
+              <div>
+                <span className={`text-xs font-bold uppercase tracking-wider @2xl:hidden ${theme.accentText}`}>
+                  {activeGroup.label.replace(/\s*\(S\d+[–-]S\d+\)/, '')}
+                </span>
+                <h1 className={`text-xl @2xl:text-2xl font-extrabold tracking-tight mt-0.5 ${theme.heading}`}>
+                  {activeScreenMeta?.title}
+                </h1>
+              </div>
+            </div>
+          )}
 
           {apiError && isProtectedScreen && !roleMismatchMsg && (
             <div className="rounded-xl p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium flex items-center justify-between gap-2">
@@ -583,18 +583,76 @@ export default function App() {
             </div>
           )}
 
-          {/* S1–S4: Tài khoản */}
+          {/* S1–S4: Tài khoản — trên Web desktop hiển thị giao diện Hero 2 cột kiểu Website chuyên nghiệp */}
           {['S1', 'S2', 'S3', 'S4'].includes(activeScreen) && (
-            <ScreenAuthBundle
-              key={activeScreen}
-              screenId={activeScreen}
-              theme={theme}
-              currentUser={currentUser}
-              sessionNotice={sessionNotice}
-              onAuthSuccess={handleAuthSuccess}
-              onLogout={handleLogout}
-              onNavigateScreen={setActiveScreen}
-            />
+            isAuthShowcase ? (
+              <div className="grid grid-cols-1 @3xl:grid-cols-12 gap-8 items-center py-2 @3xl:py-6">
+                <div className="hidden @3xl:block @3xl:col-span-6 space-y-6 pr-4">
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#172554] text-amber-200 text-xs font-bold shadow-sm">
+                    <Radio className="w-3.5 h-3.5 text-[#FDBA74]" />
+                    <span>IoT Smart Locker · MQTT TLS thời gian thực</span>
+                  </div>
+                  <h1 className={`text-3xl @4xl:text-4xl font-extrabold tracking-tight leading-tight ${theme.heading}`}>
+                    Giao nhận hàng tự động 24/7, mở tủ bằng mã OTP bảo mật
+                  </h1>
+                  <p className={`text-sm leading-relaxed ${theme.mutedText}`}>
+                    Shipper bỏ hàng theo kích cỡ ngăn trống, hệ thống tự cấp mã OTP đa kênh và đồng bộ trực tiếp với tủ khóa thông minh ESP32 có bàn phím số, màn hình LCD và chốt khóa điện tử.
+                  </p>
+                  <div className="grid grid-cols-1 gap-3 pt-1">
+                    {[
+                      {
+                        Icon: PackagePlus,
+                        title: 'Cấp ngăn thông minh theo cỡ Nhỏ / Vừa / Lớn',
+                        desc: 'Khóa dữ liệu chống cấp trùng khi nhiều shipper giao hàng cùng lúc.',
+                      },
+                      {
+                        Icon: KeyRound,
+                        title: 'OTP 6 số bảo mật · Mở qua Web/App hoặc Bàn phím tủ',
+                        desc: 'Hiệu lực 24 giờ, dùng 1 lần, tự khóa khi nhập sai quá số lần quy định.',
+                      },
+                      {
+                        Icon: ShieldCheck,
+                        title: 'Giám sát tủ trực tuyến & Nhật ký thao tác minh bạch',
+                        desc: 'Phát hiện tủ ngoại tuyến, cảnh báo cửa mở quá lâu và mở thủ công có ghi log.',
+                      },
+                    ].map(({ Icon, title, desc }) => (
+                      <div key={title} className={`${theme.card} card-3d-interactive p-3.5 flex items-start gap-3`}>
+                        <div className="w-9 h-9 rounded-xl bg-[#172554] text-[#FDBA74] flex items-center justify-center shrink-0">
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <div className={`text-xs font-bold ${theme.heading}`}>{title}</div>
+                          <div className={`text-xs mt-0.5 ${theme.mutedText}`}>{desc}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="@3xl:col-span-6">
+                  <ScreenAuthBundle
+                    key={activeScreen}
+                    screenId={activeScreen}
+                    theme={theme}
+                    currentUser={currentUser}
+                    sessionNotice={sessionNotice}
+                    onAuthSuccess={handleAuthSuccess}
+                    onLogout={handleLogout}
+                    onNavigateScreen={setActiveScreen}
+                  />
+                </div>
+              </div>
+            ) : (
+              <ScreenAuthBundle
+                key={activeScreen}
+                screenId={activeScreen}
+                theme={theme}
+                currentUser={currentUser}
+                sessionNotice={sessionNotice}
+                onAuthSuccess={handleAuthSuccess}
+                onLogout={handleLogout}
+                onNavigateScreen={setActiveScreen}
+              />
+            )
           )}
 
           {/* S5–S6: Người nhận */}
@@ -734,30 +792,55 @@ export default function App() {
               onRefresh={() => loadLockers()}
             />
           )}
+          </div>
         </main>
 
-        {/* Thanh điều hướng dưới cùng cho nhóm màn hình hiện tại (tối đa 4 mục) */}
+        {/* Chân trang Website (hiển thị trên máy tính >= 1024px, dính sát đáy không hở khoảng trắng) */}
+        {!IS_MOBILE_APP && (
+          <footer className="hidden lg:block mt-auto bg-[#172554] text-blue-200 border-t-4 border-[#0B1120]">
+            <div className="max-w-7xl mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2">
+                <img src="/logo.png" alt="Smart Locker" className="w-6 h-6 object-contain" />
+                <span className="font-bold text-white">Smart Locker</span>
+                <span className="text-blue-300">· Hệ thống tủ khóa thông minh IoT</span>
+              </div>
+              <div className="flex items-center gap-4 text-blue-300">
+                <span>Web PWA</span>
+                <span>·</span>
+                <span>Android App</span>
+                <span>·</span>
+                <span>Desktop Windows</span>
+                <span>·</span>
+                <span>ESP32 MQTT TLS</span>
+              </div>
+            </div>
+          </footer>
+        )}
+
+        {/* Thanh điều hướng dưới cùng chỉ hiện trên màn hình nhỏ (< 1024px) */}
         <nav
-          style={{ gridTemplateColumns: `repeat(${activeGroup.screens.length}, minmax(0, 1fr))` }}
-          className={`${viewportMode === 'mobile' ? 'grid shrink-0' : '@4xl:hidden fixed bottom-0 inset-x-0 grid'} z-20 ${theme.bottomNavBg}`}
+          className="lg:hidden fixed bottom-0 inset-x-0 flex overflow-x-auto z-20"
           aria-label="Điều hướng di động"
         >
-          {activeGroup.screens.map(({ id, shortLabel, Icon }) => {
-            const isActive = activeScreen === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setActiveScreen(id)}
-                className={`min-h-[56px] flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer ${
-                  isActive ? theme.bottomNavActive : theme.bottomNavIdle
-                }`}
-              >
-                <Icon className="w-4 h-4" aria-hidden="true" />
-                <span>{shortLabel}</span>
-              </button>
-            );
-          })}
+          <div className={`flex w-full ${theme.bottomNavBg}`}>
+            {navScreens.map(({ id, shortLabel, Icon }) => {
+              const isActive = activeScreen === id;
+              const cleanShort = shortLabel.replace(/^S\d+\s*·\s*/, '');
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setActiveScreen(id)}
+                  className={`flex-1 min-w-[68px] min-h-[56px] px-1 flex flex-col items-center justify-center gap-1 text-[11px] font-semibold cursor-pointer ${
+                    isActive ? theme.bottomNavActive : theme.bottomNavIdle
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate max-w-full">{cleanShort}</span>
+                </button>
+              );
+            })}
+          </div>
         </nav>
       </div>
     </div>

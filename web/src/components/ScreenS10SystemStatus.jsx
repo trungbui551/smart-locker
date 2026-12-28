@@ -83,7 +83,7 @@ export default function ScreenS10SystemStatus({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 @2xl:grid-cols-3 gap-2.5 text-xs">
+        <div className="grid grid-cols-1 @3xl:grid-cols-3 gap-2.5 text-xs">
           <div className="bg-[#0B1120] border border-blue-900 rounded-xl p-3 flex items-center gap-2.5">
             <Server className="w-4 h-4 text-[#FDBA74] shrink-0" aria-hidden="true" />
             <div className="min-w-0">
