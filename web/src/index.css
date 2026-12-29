@@ -12,6 +12,11 @@
   --spring-press: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
+html {
+  /* Giữ cố định rãnh thanh cuộn dọc để Logo và Header không bị xê dịch ngang khi đổi giữa trang ngắn và trang dài */
+  scrollbar-gutter: stable;
+}
+
 body {
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
   overflow-x: hidden;

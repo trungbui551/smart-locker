@@ -165,7 +165,7 @@ export const DESIGN_THEMES = {
     divider: 'border-[#E2D9CC]',
 
     navActive: 'btn-3d btn-3d-orange rounded-xl',
-    navIdle: 'tap-spring text-blue-100 hover:bg-[#1E3A8A] hover:text-white rounded-xl border border-transparent',
+    navIdle: 'tap-spring text-blue-100 hover:bg-[#1E3A8A] hover:text-white rounded-xl border-2 border-transparent',
     bottomNavActive: 'tap-spring text-[#FDBA74] bg-[#1E3A8A]',
     bottomNavIdle: 'tap-spring text-blue-200',
 
