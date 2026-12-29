@@ -104,7 +104,7 @@ export default function ScreenAuthBundle({
             />
             <h2 className={`text-xl font-extrabold ${t.heading}`}>Đăng nhập Smart Locker</h2>
             <p className={`text-xs ${t.mutedText}`}>
-              Kết nối Backend thật tại <code className="font-mono-code">{getApiBaseUrl()}</code>
+              Đăng nhập để quản lý đơn hàng và tủ khóa thông minh
             </p>
           </div>
 
@@ -505,10 +505,12 @@ export default function ScreenAuthBundle({
     );
   }
 
-  // S4 — Hồ sơ cá nhân & Cấu hình máy chủ Backend
+  // S4 — Hồ sơ cá nhân (chỉ Quản trị viên ADMIN mới thấy & cấu hình địa chỉ máy chủ Backend)
+  const isAdmin = currentUser?.role === 'ADMIN';
+
   return (
-    <div className="grid grid-cols-1 @4xl:grid-cols-12 gap-5 items-start">
-      <div className={`@4xl:col-span-6 ${t.card} p-5 space-y-4`}>
+    <div className={isAdmin ? 'grid grid-cols-1 @4xl:grid-cols-12 gap-5 items-start' : 'max-w-xl mx-auto'}>
+      <div className={`${isAdmin ? '@4xl:col-span-6 ' : ''}${t.card} p-5 space-y-4`}>
         {currentUser ? (
           <>
             <div className="flex items-center gap-3.5 pb-4 border-b border-[#E2D9CC]">
@@ -555,11 +557,12 @@ export default function ScreenAuthBundle({
         )}
       </div>
 
-      {/* Cấu hình địa chỉ máy chủ Backend */}
+      {/* Cấu hình địa chỉ máy chủ Backend — chỉ dành riêng cho Quản trị viên (ADMIN) */}
+      {isAdmin && (
       <div className={`@4xl:col-span-6 ${t.card} p-5 space-y-3.5`}>
         <div className="flex items-center gap-2">
           <Server className={`w-5 h-5 ${t.accentText}`} aria-hidden="true" />
-          <h3 className={`text-base font-bold ${t.heading}`}>Địa chỉ máy chủ Backend API</h3>
+          <h3 className={`text-base font-bold ${t.heading}`}>Địa chỉ máy chủ Backend API (Admin)</h3>
         </div>
         <div className="flex flex-wrap gap-2">
           {[
@@ -611,6 +614,7 @@ export default function ScreenAuthBundle({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }
