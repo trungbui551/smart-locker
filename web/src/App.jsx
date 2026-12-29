@@ -62,7 +62,7 @@ const ALL_ROLE_GROUPS = [
       { id: 'S1', shortLabel: 'S1 · Đ.nhập', label: 'S1 · Đăng nhập', title: 'Đăng nhập hệ thống', Icon: LogIn },
       { id: 'S2', shortLabel: 'S2 · Đ.ký', label: 'S2 · Đăng ký', title: 'Đăng ký tài khoản mới', Icon: UserPlus },
       { id: 'S3', shortLabel: 'S3 · Quên MK', label: 'S3 · Quên mật khẩu', title: 'Quên mật khẩu qua Email', Icon: Mail },
-      { id: 'S4', shortLabel: 'S4 · Hồ sơ', label: 'S4 · Hồ sơ & Server', title: 'Hồ sơ cá nhân & Máy chủ', Icon: User },
+      { id: 'S4', shortLabel: 'Hồ sơ', label: 'Hồ sơ', title: 'Hồ sơ cá nhân', Icon: User },
     ],
   },
   {
@@ -141,7 +141,7 @@ function getDefaultScreenForRole(role) {
 function getAllowedNavScreens(role) {
   const byId = Object.fromEntries(ALL_ROLE_GROUPS.flatMap((g) => g.screens).map((s) => [s.id, s]));
   if (!role) {
-    return IS_DESKTOP_APP ? [byId.S1, byId.S3, byId.S4] : [byId.S1, byId.S2, byId.S3, byId.S4];
+    return IS_DESKTOP_APP ? [byId.S1, byId.S3] : [byId.S1, byId.S2, byId.S3];
   }
   if (role === 'RECIPIENT') return [byId.S5, byId.S6, byId.S4];
   if (role === 'COURIER') return [byId.S7, byId.S8, byId.S9, byId.S4];
