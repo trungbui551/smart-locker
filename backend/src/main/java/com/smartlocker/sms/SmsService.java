@@ -1,5 +1,8 @@
 package com.smartlocker.sms;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.smartlocker.notify.HttpClients;
+import com.smartlocker.notify.SendResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -37,7 +40,7 @@ public class SmsService {
             @Value("${app.sms.api-secret:}") String apiSecret,
             @Value("${app.sms.from:}") String fromNumber
     ) {
-        this.restClient = RestClient.create();
+        this.restClient = HttpClients.withTimeouts();
         this.enabled = enabled;
         this.provider = provider == null ? "twilio" : provider.trim().toLowerCase();
         this.apiKey = apiKey;
@@ -46,16 +49,16 @@ public class SmsService {
     }
 
     /**
-     * Trả về true nếu gửi SMS thành công, false nếu đang tắt hoặc gặp lỗi hạn mức dùng thử.
+     * Không bao giờ ném lỗi ra ngoài: SMS hỏng hoặc hết hạn mức thì Web/App và Email vẫn hoạt động.
      */
-    public boolean sendOtpSms(String toPhone, String messageBody) {
+    public SendResult sendOtpSms(String toPhone, String messageBody) {
         if (!enabled) {
             log.info("[SMS_ENABLED=false] Bo qua gui SMS toi={}", maskPhone(toPhone));
-            return false;
+            return SendResult.DISABLED;
         }
         if (apiKey.isBlank() || apiSecret.isBlank()) {
             log.warn("SMS_ENABLED=true nhung chua dien SMS_API_KEY / SMS_API_SECRET trong .env");
-            return false;
+            return SendResult.FAILED;
         }
 
         try {
@@ -65,10 +68,10 @@ public class SmsService {
                 sendViaTwilio(toPhone, messageBody);
             }
             log.info("Da gui SMS thanh cong qua {} toi={}", provider, maskPhone(toPhone));
-            return true;
+            return SendResult.SENT;
         } catch (Exception ex) {
             log.error("Khong the gui SMS qua {} toi={}: {}", provider, maskPhone(toPhone), ex.getMessage());
-            return false;
+            return SendResult.FAILED;
         }
     }
 
@@ -93,7 +96,7 @@ public class SmsService {
 
     private void sendViaEsms(String toPhone, String body) {
         String digits = toPhone.replaceAll("\\s+", "");
-        restClient.post()
+        JsonNode response = restClient.post()
                 .uri("https://rest.esms.vn/MainService.svc/json/SendMultipleMessage_V4_post_json/")
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of(
@@ -105,7 +108,12 @@ public class SmsService {
                         "Brandname", fromNumber
                 ))
                 .retrieve()
-                .toBodilessEntity();
+                .body(JsonNode.class);
+        // eSMS luôn trả HTTP 200, kết quả thật nằm ở CodeResult (100 = thành công)
+        String code = response == null ? "" : response.path("CodeResult").asText();
+        if (!"100".equals(code)) {
+            throw new IllegalStateException("eSMS tra ve CodeResult=" + code);
+        }
     }
 
     private String normalizeVietnamPhone(String phone) {

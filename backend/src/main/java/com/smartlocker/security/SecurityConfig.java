@@ -1,5 +1,7 @@
 package com.smartlocker.security;
 
+import com.smartlocker.audit.AuditService;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -17,6 +19,7 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -30,14 +33,22 @@ import java.util.List;
 @EnableMethodSecurity
 public class SecurityConfig {
 
+    // Ứng dụng Android (Capacitor) và Desktop (Electron) luôn chạy từ các địa chỉ này trên chính máy người dùng
+    private static final List<String> APP_ORIGINS = List.of(
+            "https://localhost", "http://localhost", "http://localhost:[*]", "http://127.0.0.1:[*]"
+    );
+
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final AuditService auditService;
     private final String allowedOrigins;
 
     public SecurityConfig(
             JwtAuthenticationFilter jwtAuthenticationFilter,
+            AuditService auditService,
             @Value("${app.cors.allowed-origins:http://localhost:5173}") String allowedOrigins
     ) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.auditService = auditService;
         this.allowedOrigins = allowedOrigins;
     }
 
@@ -48,6 +59,8 @@ public class SecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
+                        // Trang báo lỗi nội bộ của Spring: nếu chặn thì mọi lỗi đều biến thành 401 "chưa đăng nhập"
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         // Các đường dẫn công khai
                         .requestMatchers("/actuator/health").permitAll()
                         .requestMatchers("/api/auth/**").permitAll()
@@ -60,11 +73,14 @@ public class SecurityConfig {
                 )
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((req, res, e) -> writeJsonError(
-                                res, HttpServletResponse.SC_UNAUTHORIZED, "Vui long dang nhap de tiep tuc."
+                                res, HttpServletResponse.SC_UNAUTHORIZED, "Vui lòng đăng nhập để tiếp tục."
                         ))
-                        .accessDeniedHandler((req, res, e) -> writeJsonError(
-                                res, HttpServletResponse.SC_FORBIDDEN, "Ban khong co quyen truy cap chuc nang nay."
-                        ))
+                        .accessDeniedHandler((req, res, e) -> {
+                            auditService.recordDenied(req.getMethod(), req.getRequestURI());
+                            writeJsonError(
+                                    res, HttpServletResponse.SC_FORBIDDEN, "Bạn không có quyền truy cập chức năng này."
+                            );
+                        })
                 )
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
@@ -79,11 +95,13 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
-        List<String> origins = Arrays.stream(allowedOrigins.split(","))
-                .map(String::trim)
+        List<String> origins = new ArrayList<>(APP_ORIGINS);
+        Arrays.stream(allowedOrigins.split(","))
+                // Bỏ dấu "/" thừa ở cuối vì trình duyệt không bao giờ gửi kèm dấu này
+                .map(s -> s.trim().replaceAll("/+$", ""))
                 .filter(s -> !s.isBlank())
-                .toList();
-        config.setAllowedOrigins(origins);
+                .forEach(origins::add);
+        config.setAllowedOriginPatterns(origins);
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("Authorization", "Content-Type"));
         config.setAllowCredentials(true);

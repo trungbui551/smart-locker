@@ -6,6 +6,7 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.DynamicUpdate;
 
 import java.time.Instant;
 
@@ -13,6 +14,7 @@ import java.time.Instant;
  * Bảng lockers: thông tin từng tủ khóa thông minh (mã tủ L01, L02... trùng với MQTT lockerId).
  */
 @Entity
+@DynamicUpdate // Admin sửa tên tủ chỉ ghi cột tên, không ghi đè trạng thái và heartbeat vừa cập nhật
 @Table(name = "lockers")
 public class Locker {
 
@@ -28,7 +30,7 @@ public class Locker {
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
-    private LockerStatus status = LockerStatus.ONLINE;
+    private LockerStatus status = LockerStatus.OFFLINE;
 
     @Column(name = "last_heartbeat_at")
     private Instant lastHeartbeatAt;

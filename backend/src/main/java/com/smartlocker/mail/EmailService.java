@@ -1,5 +1,7 @@
 package com.smartlocker.mail;
 
+import com.smartlocker.notify.HttpClients;
+import com.smartlocker.notify.SendResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -44,7 +46,7 @@ public class EmailService {
             @Value("${app.mail.oauth2.refresh-token:}") String oauthRefreshToken
     ) {
         this.mailSenderProvider = mailSenderProvider;
-        this.restClient = RestClient.create();
+        this.restClient = HttpClients.withTimeouts();
         this.mode = mode == null ? "log" : mode.trim().toLowerCase();
         this.fromAddress = fromAddress;
         this.oauthClientId = oauthClientId;
@@ -55,23 +57,27 @@ public class EmailService {
     /**
      * Gửi email văn bản thuần. Không làm sập luồng chính nếu gặp lỗi kết nối ngoài.
      */
-    public void sendText(String toEmail, String subject, String body) {
+    public SendResult sendText(String toEmail, String subject, String body) {
         try {
-            switch (mode) {
+            return switch (mode) {
                 case "smtp" -> sendViaSmtp(toEmail, subject, body);
                 case "oauth2" -> sendViaGmailOAuth2(toEmail, subject, body);
-                default -> log.info("[MAIL_MODE=log] Gia lap gui email toi={} | tieuDe={}", toEmail, subject);
-            }
+                default -> {
+                    log.info("[MAIL_MODE=log] Gia lap gui email toi={} | tieuDe={}", toEmail, subject);
+                    yield SendResult.DISABLED;
+                }
+            };
         } catch (Exception ex) {
             log.error("Khong the gui email toi={} (mode={}): {}", toEmail, mode, ex.getMessage());
+            return SendResult.FAILED;
         }
     }
 
-    private void sendViaSmtp(String toEmail, String subject, String body) {
+    private SendResult sendViaSmtp(String toEmail, String subject, String body) {
         JavaMailSender sender = mailSenderProvider.getIfAvailable();
         if (sender == null) {
             log.warn("JavaMailSender chua san sang, bo qua gui SMTP toi={}", toEmail);
-            return;
+            return SendResult.FAILED;
         }
         SimpleMailMessage msg = new SimpleMailMessage();
         msg.setFrom(fromAddress);
@@ -80,13 +86,14 @@ public class EmailService {
         msg.setText(body);
         sender.send(msg);
         log.info("Da gui email thanh cong qua Gmail SMTP toi={}", toEmail);
+        return SendResult.SENT;
     }
 
     @SuppressWarnings("unchecked")
-    private void sendViaGmailOAuth2(String toEmail, String subject, String body) {
+    private SendResult sendViaGmailOAuth2(String toEmail, String subject, String body) {
         if (oauthClientId.isBlank() || oauthClientSecret.isBlank() || oauthRefreshToken.isBlank()) {
             log.warn("MAIL_MODE=oauth2 nhung chua dien du GMAIL_OAUTH_* trong .env");
-            return;
+            return SendResult.FAILED;
         }
 
         // Bước 1: Đổi refresh_token lấy access_token mới từ Google OAuth 2
@@ -105,7 +112,7 @@ public class EmailService {
 
         if (tokenResponse == null || tokenResponse.get("access_token") == null) {
             log.error("Google OAuth 2 khong tra ve access_token");
-            return;
+            return SendResult.FAILED;
         }
 
         String accessToken = tokenResponse.get("access_token").toString();
@@ -133,5 +140,6 @@ public class EmailService {
                 .toBodilessEntity();
 
         log.info("Da gui email thanh cong qua Google OAuth 2 (Gmail API) toi={}", toEmail);
+        return SendResult.SENT;
     }
 }

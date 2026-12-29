@@ -24,12 +24,15 @@ Tài liệu này tóm tắt bằng lời thường các điểm quan trọng nh�
   - Cột `code_hash` lưu mã băm **SHA-256** để đối chiếu khi người dùng nhập.
   - Cột `code_encrypted` mã hóa bằng **AES-256-GCM** với khóa bí mật `OTP_SECRET` (chỉ giải mã khi đúng chính chủ Người nhận gọi API xem mã).
   - OTP chỉ có hiệu lực **24 giờ**, dùng đúng **1 lần**, nhập sai **3 lần** sẽ tự khóa (phải xin cấp lại mã mới, có chống spam 30 giây).
+  - Mã chỉ bị tính là đã dùng khi cửa **mở thật**. Tủ mất mạng thì người nhận bấm lại chính mã đó.
+  - Bàn phím trên tủ: sai 3 lần liên tiếp thì khóa 60 giây, lần sau lâu gấp đôi, nên không dò được 1 triệu mã (`KeypadGuard.java`).
 
 ### Câu 3: Nếu mất mạng hoặc tủ bị treo / kẹt cửa thì hệ thống xử lý thế nào?
-- **Trả lời:** Có 3 cơ chế an toàn trong `LockerCommandService.java` và `MqttEventHandler.java`:
+- **Trả lời:** Có 4 cơ chế an toàn trong `LockerCommandService.java` và `MqttEventHandler.java`:
   1. **Mất kết nối tủ (Heartbeat):** Tủ ESP32 gửi nhịp sống định kỳ; nếu mất 3 nhịp liên tiếp (> 30 giây), Backend tự đánh dấu tủ `OFFLINE` và chặn không cho Shipper cấp ngăn vào tủ đó.
-  2. **Quá hạn mở cửa (Timeout 10s):** Sau khi gửi `cmd/open`, nếu quá 10 giây không nhận được `door_opened`, lệnh chuyển `TIMED_OUT` và không đổi trạng thái đơn hàng.
-  3. **Bỏ qua tin nhắn lặp (Idempotent) & Báo lỗi cửa (`fault`):** Mỗi lệnh có `correlationId` duy nhất nên tin nhắn MQTT đến lặp sẽ bị bỏ qua; khi bấm nút đỏ lỗi cửa trên Wokwi, tủ gửi sự kiện `fault`, ngăn bị khóa trạng thái `FAULT` và hiện cảnh báo ngay trên màn hình Vận hành `S10/S11`.
+  2. **Quá hạn mở cửa (Timeout 10s):** Sau khi gửi `cmd/open`, nếu quá 10 giây không nhận được `door_opened`, lệnh chuyển `TIMED_OUT` và không đổi trạng thái đơn hàng. Shipper bấm **Mở lại ngăn** hoặc **Hủy đơn** ngay trên `S8`; tủ báo mở cửa muộn vẫn được ghi nhận.
+  3. **Bỏ qua tin nhắn lặp (Idempotent) & Báo lỗi cửa (`fault`):** Mỗi lệnh có `correlationId` duy nhất nên tin nhắn MQTT đến lặp sẽ bị bỏ qua; khi bấm nút đỏ lỗi cửa trên Wokwi, tủ gửi sự kiện `fault`, ngăn bị khóa trạng thái `FAULT` và hiện cảnh báo ngay trên màn hình Vận hành `S10/S11`. Cửa mở quá 3 phút không đóng thì tủ cũng tự gửi `fault`.
+  4. **Tủ mất mạng giữa chừng:** tủ giữ sự kiện đóng/mở cửa trong hàng đợi và gửi bù khi có mạng lại.
 
 ### Câu 4: Tại sao dùng 1 bộ code React cho cả Web, Android và Desktop Windows?
 - **Trả lời:** Vì cả 3 nền tảng dùng chung 1 bộ REST API của Spring Boot và cùng Design System *Navy & Cam 3D*. Dùng biến môi trường `VITE_APP_MODE` (`web` / `mobile` / `desktop`) để tách gọn giao diện và phân quyền theo từng nền tảng:
@@ -46,5 +49,5 @@ Tài liệu này tóm tắt bằng lời thường các điểm quan trọng nh�
 
 1. **Chuẩn bị trước 5 phút:** Mở link `https://smart-locker-api-hy55.onrender.com/actuator/health` để đánh thức Render Free; mở sẵn **Wokwi `L01`** bấm **Play**; mở sẵn **Smart-Locker-Desktop.exe** đăng nhập `admin` ở màn hình `S10` (Trạng thái hệ thống).
 2. **Phút 1 (Shipper gửi hàng bằng điện thoại 4G / App Android):** Đăng nhập `courier` → chọn tủ `L01`, cỡ `Vừa`, người nhận `recipient` → bấm gửi → hội đồng thấy đèn ngăn + chốt Servo trên Wokwi mở ngay → bấm nút xanh đóng cửa.
-3. **Phút 2 (Người nhận mở tủ bằng bàn phím 4×4 trên Wokwi):** Đăng nhập `recipient` trên điện thoại lấy mã OTP 6 số → bấm thẳng 6 số + `#` trên bàn phím Wokwi → LCD báo `OTP HOP LE!`, đèn + chốt Servo mở khóa → bấm nút xanh đóng cửa hoàn tất.
+3. **Phút 2 (Người nhận mở tủ bằng bàn phím 4×4 trên Wokwi):** Đăng nhập `recipient` trên điện thoại lấy mã OTP 6 số → bấm thẳng 6 số + `#` trên bàn phím Wokwi → LCD báo `MO NGAN #3!`, đèn + chốt Servo mở khóa → bấm nút xanh đóng cửa hoàn tất.
 4. **Phút 3 (Vận hành & Admin trên Desktop `.exe`):** Trên `Smart-Locker-Desktop.exe`, mở `S11` bấm **Mở ngăn thủ công** (kèm lý do) → Wokwi mở ngay; sang `S13` cho hội đồng thấy toàn bộ nhật ký thao tác được ghi tự động và **không hề lộ mật khẩu hay OTP**.

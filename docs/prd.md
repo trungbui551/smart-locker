@@ -33,12 +33,12 @@
 - **Nhu cầu:** Mở app/web, chọn tủ và kích cỡ gói hàng (Nhỏ / Vừa / Lớn) để tủ tự mở đúng ngăn trống, bỏ hàng rồi đóng cửa đi ngay.
 
 **Persona 3 — Nhân viên vận hành (`OPERATOR`)**
-- **Bối cảnh:** Người trực vận hành hệ thống tủ tại tòa nhà/khu vực, dùng máy tính (Desktop JavaFX) hoặc Web.
+- **Bối cảnh:** Người trực vận hành hệ thống tủ tại tòa nhà/khu vực, dùng máy tính (Desktop Electron) hoặc Web.
 - **Nỗi đau:** Không biết kịp khi tủ mất mạng, ngăn bị kẹt cửa, hàng quá hạn 72 giờ hoặc khách gặp sự cố OTP.
 - **Nhu cầu:** Xem trạng thái trực tiếp của các tủ và từng ngăn, nhận cảnh báo lỗi, mở ngăn thủ công khi sự cố, hỗ trợ cấp lại OTP và xem nhật ký thao tác.
 
 **Persona 4 — Quản trị viên (`ADMIN`)**
-- **Bối cảnh:** Người quản trị toàn bộ hệ thống trên Desktop JavaFX hoặc Web.
+- **Bối cảnh:** Người quản trị toàn bộ hệ thống trên Desktop Electron hoặc Web.
 - **Nỗi đau:** Cần kiểm soát chặt tài khoản nhân sự và cấu hình tủ/ngăn mà không để người ngoài can thiệp.
 - **Nhu cầu:** Quản lý tài khoản (tạo/sửa/khóa tài khoản Shipper, Nhân viên vận hành, Người nhận), thêm/sửa thông tin tủ và cấu hình kích cỡ từng ngăn, theo dõi trạng thái sức khỏe toàn hệ thống.
 
@@ -252,8 +252,11 @@
 | Đơn hàng quá hạn lưu trữ (quá 72 giờ) | Chuyển đơn sang `EXPIRED`, hiển thị cảnh báo trên màn hình vận hành & trạng thái hệ thống để nhân viên xử lý |
 | Tủ hết ngăn trống đúng kích cỡ | Báo rõ "Tủ hết ngăn cỡ [Nhỏ/Vừa/Lớn]", không cấp nhầm ngăn nhỏ hơn |
 | Tủ đang ngoại tuyến (`OFFLINE`) | Không cho phép cấp ngăn mới; hiển thị rõ "Tủ đang ngoại tuyến" |
-| Gửi lệnh mở nhưng quá **10 giây** không nhận `door_opened` | Báo lỗi kết nối tủ cho người dùng, không đổi trạng thái đơn, ghi nhật ký |
-| Cửa mở mà không đóng lại | Tủ gửi sự kiện `fault`; hiển thị cảnh báo cho Nhân viên vận hành và trang trạng thái hệ thống |
+| Gửi lệnh mở nhưng quá **10 giây** không nhận `door_opened` | Báo lỗi kết nối tủ cho người dùng, không đổi trạng thái đơn, ghi nhật ký. Shipper mở lại hoặc hủy đơn được; mã OTP của người nhận vẫn còn hiệu lực |
+| Đơn gửi dở (shipper bỏ ngang, tủ mất tín hiệu đóng cửa) | Shipper làm tiếp từ Lịch sử gửi (S9); nhân viên vận hành mở lại, xác nhận hoặc hủy ở S12 |
+| Hàng quá hạn 72 giờ | Nhân viên mở ngăn lấy hàng ra ở S12; đóng cửa thì đơn chuyển `RETURNED` và ngăn trống lại |
+| Bấm sai OTP liên tiếp trên bàn phím tủ | Sai 3 lần thì khóa bàn phím 60 giây, lần sau lâu gấp đôi (tối đa 15 phút) |
+| Cửa mở quá 3 phút không đóng lại | Tủ gửi sự kiện `fault`; hiển thị cảnh báo cho Nhân viên vận hành và trang trạng thái hệ thống |
 | Hai shipper cùng lúc xin ngăn | Chỉ một người được cấp ngăn đó; người còn lại được cấp ngăn trống khác cùng cỡ hoặc báo hết ngăn |
 | Dịch vụ Email hoặc SMS lỗi / hết quota dùng thử | Ghi nhật ký lỗi gửi tin; đơn hàng và OTP vẫn tạo thành công và xem được ngay trên Web/App |
 | Mất kết nối MQTT phía backend | Tự động kết nối lại; hiển thị cảnh báo trên trang trạng thái hệ thống; lệnh đang gửi báo lỗi rõ ràng |
@@ -266,7 +269,7 @@
 ## ⑧ Success Metrics
 
 - **Trước hạn nộp 2 tuần:** Backend + Web (PWA) + trang trạng thái hệ thống + Wokwi (≥ 2 tủ) chạy trọn vẹn end-to-end cả local và demo công khai (đăng ký → shipper gửi theo cỡ → OTP qua Web/Email/SMS → mở tủ → hoàn tất).
-- **Trước hạn nộp 1 tuần:** Hoàn thành App Android (Người nhận & Shipper) và App Desktop JavaFX (Vận hành & Admin) kết nối chung API.
+- **Trước hạn nộp 1 tuần:** Hoàn thành App Android (Người nhận & Shipper) và App Desktop Electron (Vận hành & Admin) kết nối chung API.
 - **Ngày nộp:** Mọi feature 🟢 MUST đạt "Done khi"; unit test chạy xanh trên CI; có báo cáo kiểm thử chấp nhận và kiểm thử an toàn.
 - **Khi bảo vệ:** Giải thích được kiến trúc, từng phần code chính và trình bày đầy đủ nhật ký dùng AI (`docs/ai-log.md`).
 
@@ -278,7 +281,7 @@
 - **Ngân sách:** 0 đồng (dùng công cụ miễn phí, Gmail cá nhân, bản dùng thử SMS miễn phí, hosting miễn phí cho sinh viên/demo).
 - **Thời gian:** Còn khoảng **1–2 tháng** đến hạn nộp.
 - **Nhân lực:** **1 người** thực hiện toàn bộ (lưu ý: `docs/TEAM.md` hiện ghi 3 người, cần cập nhật lại cho khớp).
-- **Cảnh báo phạm vi:** Yêu cầu hiện tại rất đầy đủ (Backend + Web PWA + Android + Desktop JavaFX + ≥ 2 tủ Wokwi + Email + SMS + Demo online) cho 1 người làm trong 1–2 tháng. Cần làm cuốn chiếu thật gọn: hoàn chỉnh lõi Backend + Web + Wokwi trước để chắc chắn có bản demo chạy được, sau đó mới làm Android và Desktop.
+- **Cảnh báo phạm vi:** Yêu cầu hiện tại rất đầy đủ (Backend + Web PWA + Android + Desktop Electron + ≥ 2 tủ Wokwi + Email + SMS + Demo online) cho 1 người làm trong 1–2 tháng. Cần làm cuốn chiếu thật gọn: hoàn chỉnh lõi Backend + Web + Wokwi trước để chắc chắn có bản demo chạy được, sau đó mới làm Android và Desktop.
 - **Ràng buộc môn học:** Phần cứng chỉ cần mô phỏng trên Wokwi; được phép dùng AI nhưng phải ghi nhật ký (`docs/ai-log.md`) và hiểu để bảo vệ code.
 
 **Giả định (Assumptions):**
@@ -301,3 +304,4 @@
 |---|---|---|
 | 2026-11-20 | v1 — draft đầu tiên do AI soạn từ repo, chờ xác nhận | AI |
 | 2026-11-20 | v2 — cập nhật đầy đủ theo phỏng vấn 3 vòng: đủ 3 nền tảng MUST, 4 vai trò (thêm Admin), tự đăng ký & quên mật khẩu qua email, cấp ngăn theo kích cỡ Nhỏ/Vừa/Lớn, OTP đa kênh (Web/App + Gmail + SMS trial), ≥ 2 tủ 6–9 ngăn, OTP 24h / lưu hàng 72h, trang quản lý trạng thái hệ thống, hỗ trợ cả local và demo công khai | AI + Chủ dự án |
+| 2026-12-27 | v3 — làm rõ cách xử lý đơn gửi dở, hàng quá hạn, sai OTP trên bàn phím tủ và cửa quên đóng; sửa tên công nghệ Desktop thành Electron cho khớp phần Tech Stack | AI |

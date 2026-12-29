@@ -159,15 +159,15 @@ export const DESIGN_THEMES = {
     mutedText: 'text-[#475569]',
     accentText: 'text-[#EA580C]',
 
-    card: 'bg-[#FFFDF9] border-2 border-[#CBD5E1] rounded-2xl shadow-[0_5px_0_#CBD5E1,0_10px_20px_rgba(15,23,42,0.07)]',
+    card: 'card-3d bg-[#FFFDF9] border-2 border-[#CBD5E1] rounded-2xl shadow-[0_5px_0_#CBD5E1,0_10px_20px_rgba(15,23,42,0.07)]',
     cardHover: 'hover:border-[#1E3A8A]',
-    subCard: 'bg-[#F3ECE2] border-2 border-[#DDD3C5] rounded-xl',
+    subCard: 'card-3d bg-[#F3ECE2] border-2 border-[#DDD3C5] rounded-xl',
     divider: 'border-[#E2D9CC]',
 
     navActive: 'btn-3d btn-3d-orange rounded-xl',
-    navIdle: 'text-blue-100 hover:bg-[#1E3A8A] hover:text-white rounded-xl border border-transparent',
-    bottomNavActive: 'text-[#FDBA74] bg-[#1E3A8A]',
-    bottomNavIdle: 'text-blue-200',
+    navIdle: 'tap-spring text-blue-100 hover:bg-[#1E3A8A] hover:text-white rounded-xl border border-transparent',
+    bottomNavActive: 'tap-spring text-[#FDBA74] bg-[#1E3A8A]',
+    bottomNavIdle: 'tap-spring text-blue-200',
 
     pill: 'bg-[#172554] border-2 border-[#0B1120] text-amber-200',
     sizeTag: 'bg-[#172554] text-white',
@@ -178,14 +178,14 @@ export const DESIGN_THEMES = {
     subtleBtn: 'btn-3d btn-3d-cream rounded-xl',
     blueBtn: 'btn-3d btn-3d-navy rounded-xl font-bold',
 
-    input: 'bg-white border-2 border-[#CBD5E1] text-[#0F172A] rounded-xl shadow-[inset_0_2px_4px_rgba(15,23,42,0.06)] focus:border-[#EA580C] focus:ring-3 focus:ring-[#EA580C]/20',
-    otpContainer: 'bg-[#172554] text-white border-2 border-[#0B1120] rounded-2xl shadow-[0_5px_0_#0B1120]',
+    input: 'input-spring bg-white border-2 border-[#CBD5E1] text-[#0F172A] rounded-xl shadow-[inset_0_2px_4px_rgba(15,23,42,0.06)] focus:border-[#EA580C] focus:ring-3 focus:ring-[#EA580C]/20',
+    otpContainer: 'card-3d bg-[#172554] text-white border-2 border-[#0B1120] rounded-2xl shadow-[0_5px_0_#0B1120]',
     otpHeading: 'text-amber-200',
     otpDisplayBox: 'bg-[#0B1120] border-2 border-blue-900 rounded-xl text-[#FDBA74] shadow-[inset_0_3px_8px_rgba(0,0,0,0.6)]',
-    otpInput: 'border-2 border-[#94A3B8] bg-white text-[#172554] rounded-xl shadow-[0_4px_0_#CBD5E1] focus:border-[#EA580C] focus:ring-3 focus:ring-[#EA580C]/25',
+    otpInput: 'input-spring border-2 border-[#94A3B8] bg-white text-[#172554] rounded-xl shadow-[0_4px_0_#CBD5E1] focus:border-[#EA580C] focus:ring-3 focus:ring-[#EA580C]/25',
 
-    selectableActive: 'bg-[#FFF3E6] border-[#EA580C] shadow-[0_4px_0_#C2410C]',
-    selectableIdle: 'bg-white border-[#CBD5E1] shadow-[0_4px_0_#CBD5E1] hover:border-[#EA580C]',
+    selectableActive: 'btn-3d bg-[#FFF3E6] border-[#EA580C] shadow-[0_4px_0_#C2410C]',
+    selectableIdle: 'btn-3d bg-white border-[#CBD5E1] shadow-[0_4px_0_#CBD5E1] hover:border-[#EA580C]',
     selectableDisabled: 'bg-slate-100 border-slate-300 opacity-60',
 
     badgeReady: 'bg-[#172554] text-amber-200',

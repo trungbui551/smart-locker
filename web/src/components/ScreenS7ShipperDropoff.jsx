@@ -12,6 +12,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { deliveryApi } from '../api/client';
+import { SHOW_DEMO_LOGIN } from '../config';
 import { PACKAGE_SIZES } from '../data/mockData';
 
 /**
@@ -26,7 +27,7 @@ export default function ScreenS7ShipperDropoff({
 }) {
   const firstOnline = lockers.find((l) => l.status === 'ONLINE')?.id || '';
   const [selectedLockerId, setSelectedLockerId] = useState(firstOnline);
-  const [recipientIdentifier, setRecipientIdentifier] = useState('recipient');
+  const [recipientIdentifier, setRecipientIdentifier] = useState(SHOW_DEMO_LOGIN ? 'recipient' : '');
   const [selectedSize, setSelectedSize] = useState('MEDIUM');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -89,6 +90,11 @@ export default function ScreenS7ShipperDropoff({
           </div>
 
           <div className="space-y-3">
+            {lockers.length === 0 && (
+              <div className={`${t.subCard} p-4 text-center text-xs ${t.mutedText}`}>
+                {loading ? 'Đang tải danh sách tủ...' : 'Chưa có tủ nào trong hệ thống.'}
+              </div>
+            )}
             {lockers.map((locker) => {
               const isOnline = locker.status === 'ONLINE';
               const isSelected = effectiveLockerId === locker.id;
@@ -174,13 +180,13 @@ export default function ScreenS7ShipperDropoff({
             <span className={`text-xs font-bold uppercase tracking-wider ${t.accentText}`}>Bước 2 / 3</span>
             <h2 className={`text-lg font-bold ${t.heading} mt-0.5`}>Người nhận hàng</h2>
             <p className={`text-xs ${t.mutedText} mt-0.5`}>
-              Nhập tên đăng nhập hoặc email của tài khoản Người nhận (ví dụ tài khoản mẫu: <code className="font-mono-code">recipient</code>).
+              Nhập số điện thoại, email hoặc tên đăng nhập của tài khoản Người nhận.
             </p>
           </div>
 
           <div>
             <label htmlFor="recipient-id" className={`block text-xs font-semibold ${t.bodyText} mb-1.5`}>
-              Username hoặc Email người nhận *
+              Số điện thoại, email hoặc tên đăng nhập *
             </label>
             <div className="relative">
               <User className={`w-4 h-4 ${t.mutedText} absolute left-3.5 top-1/2 -translate-y-1/2`} aria-hidden="true" />
@@ -190,7 +196,7 @@ export default function ScreenS7ShipperDropoff({
                 required
                 value={recipientIdentifier}
                 onChange={(e) => setRecipientIdentifier(e.target.value)}
-                placeholder="recipient hoặc email@gmail.com"
+                placeholder="0912345678 hoặc email@gmail.com"
                 className={`w-full min-h-[44px] pl-10 pr-3.5 py-2.5 text-sm focus:outline-none ${t.input}`}
               />
             </div>
@@ -251,11 +257,15 @@ export default function ScreenS7ShipperDropoff({
 
           <button
             type="submit"
-            disabled={submitting || !currentLocker}
+            disabled={submitting || !currentLocker || getFreeCount(currentLocker, selectedSize) === 0}
             className={`w-full min-h-[50px] px-6 py-3 font-semibold text-sm inline-flex items-center justify-center gap-2 disabled:opacity-45 cursor-pointer ${t.primaryBtn}`}
           >
             <Box className="w-4 h-4" aria-hidden="true" />
-            {submitting ? 'Đang cấp ngăn & gửi lệnh MQTT...' : 'Cấp ngăn tự động & Mở tủ Wokwi'}
+            {submitting
+              ? 'Đang cấp ngăn & gửi lệnh MQTT...'
+              : currentLocker && getFreeCount(currentLocker, selectedSize) === 0
+              ? 'Cỡ đang chọn đã hết ngăn — hãy chọn cỡ khác'
+              : 'Cấp ngăn tự động & Mở tủ'}
             <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>

@@ -7,7 +7,9 @@ import {
   Unlock,
 } from 'lucide-react';
 import { deliveryApi, operatorApi } from '../api/client';
+import { DELIVERY_STATUS_LABELS, deliveryBadgeClass } from '../data/labels';
 import { getSizeLabel } from '../data/mockData';
+import { useCommandStatus } from '../hooks/useCommandStatus';
 
 function formatTime(iso) {
   if (!iso) return '—';
@@ -20,7 +22,7 @@ function formatTime(iso) {
 
 /**
  * Màn hình S12 — Quản lý đơn hàng & Hỗ trợ sự cố (dữ liệu thật từ GET /api/deliveries/my)
- * Hỗ trợ cấp lại OTP mới (POST /api/deliveries/{id}/otp/resend) và mở ngăn thu hồi hàng quá hạn 72h qua MQTT.
+ * Hỗ trợ cấp lại OTP mới (POST /api/deliveries/{id}/otp/resend) và mở ngăn lấy hàng quá hạn 72h để trả lại, và xử lý đơn shipper gửi dở (mở lại / xác nhận / hủy).
  */
 export default function ScreenS12OperatorOrders({
   theme: t,
@@ -34,18 +36,29 @@ export default function ScreenS12OperatorOrders({
 
   const filtered = deliveries.filter((d) => {
     if (filter === 'ALL') return true;
+    if (filter === 'CLOSED') return d.status === 'CANCELLED' || d.status === 'RETURNED';
     return d.status === filter;
   });
 
-  const handleResetOtp = async (d) => {
+  // Theo dõi lệnh mở ngăn vừa gửi để báo nhân viên biết tủ có thật sự mở hay không
+  const [openCommand, setOpenCommand] = useState(null);
+  useCommandStatus(openCommand?.correlationId, (cmd) => {
+    const place = `${cmd.lockerId} · Ngăn #${cmd.compartmentNumber}`;
+    if (cmd.status === 'OPENED') setNotice({ type: 'success', text: `${place} đã mở. Xử lý hàng xong hãy đóng cửa để hoàn tất.` });
+    if (cmd.status === 'CLOSED') setNotice({ type: 'success', text: `${place} đã đóng cửa, đơn #${cmd.deliveryId} đã được cập nhật.` });
+    if (cmd.status === 'TIMED_OUT') setNotice({ type: 'error', text: `Quá 10 giây ${place} chưa báo mở cửa. Hãy kiểm tra tủ rồi thử lại.` });
+    if (cmd.status === 'FAULT') setNotice({ type: 'error', text: `Tủ báo lỗi tại ${place}.` });
+    onRefresh();
+  });
+
+  // Chạy một thao tác trên đơn rồi hiện kết quả và tải lại danh sách
+  const runAction = async (d, action, successText) => {
     setBusyId(d.id);
     setNotice(null);
     try {
-      await deliveryApi.resendOtp(d.id);
-      setNotice({
-        type: 'success',
-        text: `Đã mở khóa & cấp lại mã OTP mới cho đơn #${d.id} (đã gửi lại qua kênh thông báo và ghi Nhật ký S13).`,
-      });
+      const result = await action();
+      setNotice({ type: 'success', text: successText });
+      if (result?.correlationId) setOpenCommand({ correlationId: result.correlationId });
       onRefresh();
     } catch (err) {
       setNotice({ type: 'error', text: err.message });
@@ -54,25 +67,39 @@ export default function ScreenS12OperatorOrders({
     }
   };
 
-  const handleReleaseExpired = async (d) => {
-    setBusyId(d.id);
-    setNotice(null);
-    try {
-      await operatorApi.manualOpen(
-        d.lockerId,
-        d.compartmentNumber,
-        `Thu hồi hàng quá hạn 72h cho đơn #${d.id}`
-      );
-      setNotice({
-        type: 'success',
-        text: `Đã gửi lệnh mở ${d.lockerId} · Ngăn #${d.compartmentNumber} tới tủ Wokwi để thu hồi hàng quá hạn (đơn #${d.id}).`,
-      });
-      onRefresh();
-    } catch (err) {
-      setNotice({ type: 'error', text: err.message });
-    } finally {
-      setBusyId(null);
-    }
+  const handleResetOtp = (d) =>
+    runAction(d, () => deliveryApi.resendOtp(d.id), `Đã cấp mã OTP mới cho đơn #${d.id} và gửi lại cho người nhận.`);
+
+  const handleRetrieve = (d) =>
+    runAction(
+      d,
+      () => operatorApi.retrieveExpired(d.id),
+      `Đã gửi lệnh mở ${d.lockerId} · Ngăn #${d.compartmentNumber}. Lấy hàng ra rồi đóng cửa, đơn #${d.id} sẽ chuyển sang "Đã trả lại".`
+    );
+
+  const handleReopen = (d) =>
+    runAction(d, () => deliveryApi.reopen(d.id), `Đã gửi lệnh mở lại ${d.lockerId} · Ngăn #${d.compartmentNumber} cho đơn #${d.id}.`);
+
+  const handleConfirmReady = (d) => {
+    if (!window.confirm(`Xác nhận hàng của đơn #${d.id} đã nằm trong ngăn và cửa đã đóng?`)) return;
+    runAction(
+      d,
+      async () => {
+        await deliveryApi.markReady(d.id);
+      },
+      `Đơn #${d.id} đã chuyển sang chờ nhận và phát hành OTP.`
+    );
+  };
+
+  const handleCancel = (d) => {
+    if (!window.confirm(`Hủy đơn #${d.id}? Hãy chắc chắn ngăn #${d.compartmentNumber} không còn hàng.`)) return;
+    runAction(
+      d,
+      async () => {
+        await deliveryApi.cancel(d.id);
+      },
+      `Đã hủy đơn #${d.id} và trả lại ngăn #${d.compartmentNumber}.`
+    );
   };
 
   return (
@@ -85,6 +112,7 @@ export default function ScreenS12OperatorOrders({
             { key: 'STORING', label: `Đang bỏ hàng (${deliveries.filter((d) => d.status === 'STORING').length})` },
             { key: 'EXPIRED', label: `Quá hạn 72h (${deliveries.filter((d) => d.status === 'EXPIRED').length})` },
             { key: 'PICKED_UP', label: `Đã nhận (${deliveries.filter((d) => d.status === 'PICKED_UP').length})` },
+            { key: 'CLOSED', label: `Đã hủy / trả lại (${deliveries.filter((d) => d.status === 'CANCELLED' || d.status === 'RETURNED').length})` },
           ].map((tab) => (
             <button
               key={tab.key}
@@ -137,30 +165,17 @@ export default function ScreenS12OperatorOrders({
                   <span className={`text-xs font-semibold px-2 py-0.5 rounded-md ${t.sizeTag}`}>
                     {d.lockerId} · Ngăn #{d.compartmentNumber} · Cỡ {getSizeLabel(d.packageSize)}
                   </span>
-                  {d.status === 'READY' && (
-                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold ${t.badgeInfo}`}>
-                      Chờ lấy hàng
-                    </span>
-                  )}
-                  {d.status === 'STORING' && (
-                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold ${t.badgeWarn}`}>
-                      Đang bỏ hàng
-                    </span>
-                  )}
-                  {d.status === 'EXPIRED' && (
-                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold ${t.badgeError}`}>
-                      <AlertTriangle className="w-3 h-3" aria-hidden="true" /> Quá hạn 72h
-                    </span>
-                  )}
-                  {d.status === 'PICKED_UP' && (
-                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold ${t.badgeSuccess}`}>
-                      <CheckCircle2 className="w-3 h-3" aria-hidden="true" /> Hoàn tất
-                    </span>
-                  )}
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold ${deliveryBadgeClass(t, d.status)}`}
+                  >
+                    {d.status === 'EXPIRED' && <AlertTriangle className="w-3 h-3" aria-hidden="true" />}
+                    {d.status === 'PICKED_UP' && <CheckCircle2 className="w-3 h-3" aria-hidden="true" />}
+                    {DELIVERY_STATUS_LABELS[d.status] || d.status}
+                  </span>
                 </div>
 
                 <div className={`text-sm font-semibold ${t.bodyText}`}>
-                  Người nhận: {d.recipientName} ({d.recipientUsername}) · Shipper: {d.courierName}
+                  Người nhận: {d.recipientFullName} ({d.recipientUsername}) · Shipper: {d.courierFullName}
                 </div>
                 <div className={`text-xs ${t.mutedText} flex flex-wrap items-center gap-2`}>
                   <Clock className="w-3.5 h-3.5" aria-hidden="true" />
@@ -169,7 +184,7 @@ export default function ScreenS12OperatorOrders({
                 </div>
               </div>
 
-              <div className="flex flex-wrap gap-2 shrink-0">
+              <div className="flex flex-wrap gap-2 @3xl:shrink-0">
                 {d.status === 'READY' && (
                   <button
                     type="button"
@@ -185,12 +200,41 @@ export default function ScreenS12OperatorOrders({
                   <button
                     type="button"
                     disabled={busyId === d.id}
-                    onClick={() => handleReleaseExpired(d)}
+                    onClick={() => handleRetrieve(d)}
                     className={`min-h-[42px] px-3.5 py-2 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${t.primaryBtn}`}
                   >
                     <Unlock className="w-3.5 h-3.5" aria-hidden="true" />
-                    Mở ngăn thu hồi hàng quá hạn
+                    Mở ngăn lấy hàng quá hạn
                   </button>
+                )}
+                {d.status === 'STORING' && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busyId === d.id}
+                      onClick={() => handleReopen(d)}
+                      className={`min-h-[42px] px-3.5 py-2 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${t.primaryBtn}`}
+                    >
+                      <Unlock className="w-3.5 h-3.5" aria-hidden="true" />
+                      Mở lại ngăn
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === d.id}
+                      onClick={() => handleConfirmReady(d)}
+                      className={`min-h-[42px] px-3.5 py-2 text-xs font-bold cursor-pointer disabled:opacity-50 ${t.softActionBtn}`}
+                    >
+                      Xác nhận đã có hàng
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === d.id}
+                      onClick={() => handleCancel(d)}
+                      className={`min-h-[42px] px-3.5 py-2 text-xs font-bold cursor-pointer disabled:opacity-50 ${t.secondaryBtn}`}
+                    >
+                      Hủy đơn
+                    </button>
+                  </>
                 )}
               </div>
             </div>

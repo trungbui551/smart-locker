@@ -54,3 +54,32 @@
 - **10/10 tính năng 🟢 MUST:** ✅ **ĐẠT**
 - **7/7 hạng mục bảo mật:** ✅ **ĐẠT**
 - **Hệ thống sẵn sàng nộp hồ sơ và trình diễn bảo vệ đồ án.**
+
+---
+
+## 5. Rà soát và kiểm thử lại toàn hệ thống (2026-12-27)
+
+AI chạy trên máy tính của chủ dự án, nhánh `fix/sua-loi-toan-he-thong`.
+
+**Cách thử:** PostgreSQL 16 thật, MQTT broker bắt buộc mật khẩu, Backend đóng gói `.jar`, giao diện bấm tự động bằng trình duyệt Edge. Hai tủ `L01`, `L02` chạy đúng file `firmware/*/sketch.ino`, được biên dịch thành chương trình máy tính với phím, nút, LCD, LED và Servo giả lập. Email gửi vào một máy chủ thư giả lập.
+
+| Nhóm kiểm thử | Kết quả |
+|---|---|
+| Test tự động Backend (`mvnw test`) | 38/38 đạt |
+| S1–S4: đăng nhập, đăng ký, quên mật khẩu, hồ sơ, đổi máy chủ | 27/27 đạt |
+| S5–S9: gửi hàng, nhận hàng bằng Web và bằng bàn phím tủ, khóa OTP | 36/36 đạt |
+| S10–S15: trạng thái, sơ đồ, mở thủ công, đơn quá hạn, nhật ký, tài khoản, cấu hình tủ | 52/52 đạt |
+| Các nút còn lại (mở lại, hủy, cấp lại mã, điền nhanh, khung điện thoại) | 19/19 đạt |
+| Sự cố tủ: mất mạng, quá 10 giây, mở 2 ngăn cùng lúc, quên đóng cửa | 31/31 đạt |
+| Sự cố nặng: 20 người gửi cùng lúc, MQTT sập, Backend tắt, tủ chết, máy chủ thư treo | 28/28 đạt |
+| PWA: icon, chạy khi mất mạng, không lưu dữ liệu đơn hàng vào máy | 7/7 đạt |
+| Bản Android và Desktop chạy trong trình duyệt, màn hình 360 px | 12/12 đạt |
+| App Desktop chạy bằng Electron thật; đóng gói `.exe` | 5/5 đạt; tạo được file 86 MB |
+| Nâng cấp từ bản cũ trên cùng cơ sở dữ liệu (Flyway V5 → V6) | 15/15 đạt |
+| Khởi động lại Backend 4 lần trong khi tủ gửi nhịp sống dồn dập | 4/4 đạt (bản trước khi sửa bị treo ngay lần đầu) |
+| Biên dịch firmware cho ESP32 (`L01`, `L02`) | Thành công, dùng 70% bộ nhớ chương trình |
+
+**Chưa thử được:**
+- Đóng gói `.apk` và chạy trên điện thoại Android: máy chưa có Android SDK. Mới kiểm tra được bước `npx cap sync android`.
+- Gửi Gmail thật và SMS thật (Twilio/eSMS): cần tài khoản riêng.
+- Chạy trên trang Wokwi và trên máy chủ demo (Render, Vercel, EMQX Cloud).

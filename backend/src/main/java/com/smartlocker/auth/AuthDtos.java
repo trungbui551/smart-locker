@@ -2,6 +2,7 @@ package com.smartlocker.auth;
 
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 /**
@@ -9,16 +10,22 @@ import jakarta.validation.constraints.Size;
  */
 public final class AuthDtos {
 
+    // Bắt buộc có chữ cái để tên đăng nhập không bao giờ trùng với số điện thoại của người khác
+    public static final String USERNAME_PATTERN = "^(?=.*[A-Za-z])[A-Za-z0-9._-]{3,60}$";
+    public static final String USERNAME_MESSAGE =
+            "Tên đăng nhập từ 3 đến 60 ký tự, gồm chữ không dấu, số, dấu . _ - và có ít nhất 1 chữ cái.";
+
     private AuthDtos() {
     }
 
     public record RegisterRequest(
             @NotBlank(message = "Tên đăng nhập không được để trống.")
-            @Size(min = 3, max = 60, message = "Tên đăng nhập từ 3 đến 60 ký tự.")
+            @Pattern(regexp = USERNAME_PATTERN, message = USERNAME_MESSAGE)
             String username,
 
             @NotBlank(message = "Email không được để trống.")
             @Email(message = "Email không đúng định dạng.")
+            @Size(max = 120, message = "Email tối đa 120 ký tự.")
             String email,
 
             @NotBlank(message = "Số điện thoại không được để trống.")
@@ -26,10 +33,11 @@ public final class AuthDtos {
             String phone,
 
             @NotBlank(message = "Họ tên không được để trống.")
+            @Size(max = 120, message = "Họ tên tối đa 120 ký tự.")
             String fullName,
 
             @NotBlank(message = "Mật khẩu không được để trống.")
-            @Size(min = 8, max = 72, message = "Mật khẩu tối thiểu 8 ký tự.")
+            @Size(min = 8, max = 72, message = "Mật khẩu từ 8 đến 72 ký tự.")
             String password
     ) {
     }
@@ -59,7 +67,7 @@ public final class AuthDtos {
             String code,
 
             @NotBlank(message = "Mật khẩu mới không được để trống.")
-            @Size(min = 8, max = 72, message = "Mật khẩu mới tối thiểu 8 ký tự.")
+            @Size(min = 8, max = 72, message = "Mật khẩu mới từ 8 đến 72 ký tự.")
             String newPassword
     ) {
     }

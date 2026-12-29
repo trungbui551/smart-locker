@@ -1,11 +1,15 @@
 @import "tailwindcss";
 
-/* Design Tokens + hiệu ứng nút bấm 3D nổi khối cho Smart Locker */
+/* Design Tokens + chuyển động vật lý lò xo (Spring Physics) & nút bấm 3D nổi khối cho Smart Locker */
 :root {
   --color-primary: #EA580C;
   --color-background: #F4E8D8;
   --color-surface: #FFFBF5;
   --color-dark-block: #241914;
+  /* Đường cong lò xo (overshoot nhẹ tạo cảm giác đàn hồi vật lý thật) */
+  --spring-snappy: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --spring-smooth: cubic-bezier(0.22, 1.28, 0.36, 1);
+  --spring-press: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 body {
@@ -17,14 +21,110 @@ body {
   font-family: 'JetBrains Mono', ui-monospace, monospace;
 }
 
-/* Hiệu ứng nút bấm 3D vật lý: có viền nổi trên, gờ dày bên dưới và lún xuống khi nhấn */
+/* Chuyển cảnh màn hình nảy mềm khi đổi tab */
+@keyframes screenSpringIn {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.003);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-screen-enter {
+  animation: screenSpringIn 360ms var(--spring-smooth) both;
+}
+
+/* Hiệu ứng nảy nhẹ cho thẻ thông báo / badge xuất hiện */
+@keyframes popSpring {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-pop-spring {
+  animation: popSpring 280ms var(--spring-snappy) both;
+}
+
+/* Thẻ 3D có độ nổi và phản hồi vật lý nhẹ khi tương tác */
+.card-3d {
+  transition:
+    transform 260ms var(--spring-snappy),
+    box-shadow 260ms var(--spring-snappy),
+    border-color 180ms ease;
+  will-change: transform;
+}
+
+.card-3d-interactive:hover {
+  transform: translateY(-3px);
+}
+
+.card-3d-interactive:active {
+  transform: translateY(2px) scale(0.99);
+  transition-duration: 90ms;
+  transition-timing-function: var(--spring-press);
+}
+
+/* Hiệu ứng nút bấm 3D vật lý: rê chuột nhấc nhẹ, nhấn xuống lún thật tay, thả ra nảy lò xo */
 .btn-3d {
   position: relative;
-  transition: transform 110ms ease, box-shadow 110ms ease, background-color 150ms ease;
+  transition:
+    transform 240ms var(--spring-snappy),
+    box-shadow 240ms var(--spring-snappy),
+    background-color 150ms ease,
+    border-color 150ms ease;
+  will-change: transform;
+}
+
+.btn-3d:not(:disabled):hover {
+  transform: translateY(-2px);
 }
 
 .btn-3d:not(:disabled):active {
-  transform: translateY(3px);
+  transform: translateY(3px) scale(0.985);
+  transition-duration: 75ms;
+  transition-timing-function: var(--spring-press);
+}
+
+/* Tương tác đàn hồi cho nút điều hướng, pill, tab */
+.tap-spring {
+  transition:
+    transform 220ms var(--spring-snappy),
+    background-color 150ms ease,
+    color 150ms ease,
+    box-shadow 220ms var(--spring-snappy);
+}
+
+.tap-spring:hover {
+  transform: translateY(-1px);
+}
+
+.tap-spring:active {
+  transform: scale(0.95) translateY(1px);
+  transition-duration: 70ms;
+}
+
+/* Input & ô OTP có phản hồi nổi nhẹ khi nhập */
+.input-spring {
+  transition:
+    transform 220ms var(--spring-snappy),
+    box-shadow 200ms ease,
+    border-color 160ms ease;
+}
+
+.input-spring:focus {
+  transform: translateY(-1.5px) scale(1.01);
 }
 
 .btn-3d-orange {
@@ -35,6 +135,7 @@ body {
 }
 .btn-3d-orange:not(:disabled):hover {
   background: linear-gradient(180deg, #FB923C 0%, #EA580C 100%);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.38), 0 6px 0 #9A3412, 0 10px 18px rgba(154, 52, 18, 0.28);
 }
 .btn-3d-orange:not(:disabled):active {
   box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.2), 0 1px 0 #9A3412;
@@ -48,6 +149,7 @@ body {
 }
 .btn-3d-amber:not(:disabled):hover {
   background: linear-gradient(180deg, #FBBF24 0%, #D97706 100%);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.5), 0 6px 0 #92400E, 0 10px 18px rgba(146, 64, 14, 0.26);
 }
 .btn-3d-amber:not(:disabled):active {
   box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.25), 0 1px 0 #92400E;
@@ -61,6 +163,7 @@ body {
 }
 .btn-3d-dark:not(:disabled):hover {
   background: linear-gradient(180deg, #4A3327 0%, #2D1F18 100%);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.22), 0 6px 0 #120B08, 0 10px 16px rgba(18, 11, 8, 0.28);
 }
 .btn-3d-dark:not(:disabled):active {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 1px 0 #120B08;
@@ -74,6 +177,7 @@ body {
 }
 .btn-3d-pine:not(:disabled):hover {
   background: linear-gradient(180deg, #25564A 0%, #17352D 100%);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.22), 0 6px 0 #091512, 0 10px 16px rgba(9, 21, 18, 0.28);
 }
 .btn-3d-pine:not(:disabled):active {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 1px 0 #091512;
@@ -87,6 +191,7 @@ body {
 }
 .btn-3d-navy:not(:disabled):hover {
   background: linear-gradient(180deg, #2546A6 0%, #1E3A8A 100%);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.24), 0 6px 0 #0B1120, 0 10px 16px rgba(15, 23, 42, 0.3);
 }
 .btn-3d-navy:not(:disabled):active {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 1px 0 #0B1120;
@@ -100,6 +205,7 @@ body {
 }
 .btn-3d-cream:not(:disabled):hover {
   background: linear-gradient(180deg, #FFFDF9 0%, #EFE3D2 100%);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.9), 0 6px 0 #B89F84, 0 8px 14px rgba(41, 29, 22, 0.12);
 }
 .btn-3d-cream:not(:disabled):active {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 1px 0 #B89F84;
@@ -110,6 +216,9 @@ body {
   color: #FFFFFF;
   border: 2px solid #047857;
   box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.3), 0 4px 0 #065F46;
+}
+.btn-3d-emerald:not(:disabled):hover {
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.38), 0 6px 0 #065F46, 0 10px 16px rgba(6, 95, 70, 0.25);
 }
 .btn-3d-emerald:not(:disabled):active {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 1px 0 #065F46;

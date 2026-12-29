@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Box,
   CheckCircle2,
   Clock,
@@ -8,7 +9,9 @@ import {
   RefreshCw,
   Search,
   User,
+  XCircle,
 } from 'lucide-react';
+import { DELIVERY_STATUS_LABELS, deliveryBadgeClass } from '../data/labels';
 import { getSizeLabel } from '../data/mockData';
 
 const STATUS_TABS = [
@@ -17,7 +20,15 @@ const STATUS_TABS = [
   { key: 'STORING', label: 'Đang bỏ hàng' },
   { key: 'PICKED_UP', label: 'Đã nhận' },
   { key: 'EXPIRED', label: 'Quá hạn 72h' },
+  { key: 'CLOSED', label: 'Đã hủy / trả lại' },
 ];
+
+const STATUS_ICONS = {
+  READY: Clock,
+  STORING: Clock,
+  PICKED_UP: CheckCircle2,
+  EXPIRED: AlertTriangle,
+};
 
 function formatTime(iso) {
   if (!iso) return '—';
@@ -37,12 +48,16 @@ export default function ScreenS9ShipperHistory({
   loading,
   onRefresh,
   onGoToS7,
+  onResume,
 }) {
   const [filter, setFilter] = useState('ALL');
   const [query, setQuery] = useState('');
 
   const filtered = deliveries.filter((d) => {
-    const matchStatus = filter === 'ALL' || d.status === filter;
+    const matchStatus =
+      filter === 'ALL' ||
+      d.status === filter ||
+      (filter === 'CLOSED' && (d.status === 'CANCELLED' || d.status === 'RETURNED'));
     const q = query.trim().toLowerCase();
     const matchQuery =
       !q ||
@@ -107,6 +122,7 @@ export default function ScreenS9ShipperHistory({
             type="button"
             onClick={onRefresh}
             disabled={loading}
+            aria-label="Làm mới danh sách"
             className={`min-h-[40px] px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${t.secondaryBtn}`}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
@@ -130,15 +146,7 @@ export default function ScreenS9ShipperHistory({
       ) : (
         <div className="space-y-3">
           {filtered.map((d) => {
-            const statusStyle =
-              d.status === 'READY'
-                ? { badge: t.badgeReady, label: 'Chờ nhận', Icon: Clock }
-                : d.status === 'PICKED_UP'
-                ? { badge: t.badgeSuccess, label: 'Đã nhận', Icon: CheckCircle2 }
-                : d.status === 'STORING'
-                ? { badge: t.badgeWarn, label: 'Đang bỏ hàng', Icon: Clock }
-                : { badge: t.badgeError, label: 'Quá hạn 72h', Icon: AlertTriangle };
-            const StatusIcon = statusStyle.Icon;
+            const StatusIcon = STATUS_ICONS[d.status] || XCircle;
 
             return (
               <div
@@ -148,9 +156,9 @@ export default function ScreenS9ShipperHistory({
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className={`font-mono-code font-bold text-sm ${t.heading}`}>Đơn #{d.id}</span>
-                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${statusStyle.badge}`}>
+                    <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${deliveryBadgeClass(t, d.status)}`}>
                       <StatusIcon className="w-3.5 h-3.5" aria-hidden="true" />
-                      {statusStyle.label}
+                      {DELIVERY_STATUS_LABELS[d.status] || d.status}
                     </span>
                     <span className={`text-xs font-semibold px-2 py-0.5 rounded-md ${t.sizeTag}`}>
                       {d.lockerId} · Ngăn #{d.compartmentNumber} · Cỡ {getSizeLabel(d.packageSize)}
@@ -172,6 +180,17 @@ export default function ScreenS9ShipperHistory({
                     <span>Hạn lưu: {formatTime(d.expiresAt)}</span>
                   </div>
                 </div>
+
+                {d.status === 'STORING' && (
+                  <button
+                    type="button"
+                    onClick={() => onResume(d)}
+                    className={`min-h-[42px] px-3.5 py-2 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer ${t.primaryBtn}`}
+                  >
+                    Tiếp tục gửi / Hủy đơn
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                )}
               </div>
             );
           })}

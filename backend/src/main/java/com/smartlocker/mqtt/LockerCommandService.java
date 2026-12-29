@@ -1,7 +1,12 @@
 package com.smartlocker.mqtt;
 
 import com.smartlocker.audit.AuditService;
+import com.smartlocker.auth.Role;
 import com.smartlocker.auth.User;
+import com.smartlocker.common.AfterCommit;
+import com.smartlocker.common.ForbiddenActionException;
+import com.smartlocker.common.LockerUnavailableException;
+import com.smartlocker.delivery.DeliveryRepository;
 import com.smartlocker.locker.CompartmentRepository;
 import com.smartlocker.locker.Locker;
 import com.smartlocker.locker.LockerRepository;
@@ -29,6 +34,7 @@ public class LockerCommandService {
     private final LockerCommandRepository commandRepository;
     private final LockerRepository lockerRepository;
     private final CompartmentRepository compartmentRepository;
+    private final DeliveryRepository deliveryRepository;
     private final MqttPublisher mqttPublisher;
     private final AuditService auditService;
     private final long openTimeoutSeconds;
@@ -39,6 +45,7 @@ public class LockerCommandService {
             LockerCommandRepository commandRepository,
             LockerRepository lockerRepository,
             CompartmentRepository compartmentRepository,
+            DeliveryRepository deliveryRepository,
             MqttPublisher mqttPublisher,
             AuditService auditService,
             @Value("${app.mqtt.open-timeout-seconds:10}") long openTimeoutSeconds,
@@ -48,6 +55,7 @@ public class LockerCommandService {
         this.commandRepository = commandRepository;
         this.lockerRepository = lockerRepository;
         this.compartmentRepository = compartmentRepository;
+        this.deliveryRepository = deliveryRepository;
         this.mqttPublisher = mqttPublisher;
         this.auditService = auditService;
         this.openTimeoutSeconds = openTimeoutSeconds;
@@ -55,6 +63,10 @@ public class LockerCommandService {
         this.missedHeartbeatsOffline = missedHeartbeatsOffline;
     }
 
+    /**
+     * Tạo lệnh mở ngăn và gửi tới tủ. Lệnh MQTT chỉ được gửi SAU KHI đã lưu CSDL, để tủ trả lời nhanh
+     * đến mấy thì backend cũng đã biết lệnh này, và nếu lưu thất bại thì tủ không bị mở nhầm.
+     */
     @Transactional
     public LockerCommand sendOpenCommand(
             String lockerId,
@@ -70,8 +82,16 @@ public class LockerCommandService {
         if (locker.getStatus() != LockerStatus.ONLINE) {
             throw new IllegalArgumentException("Tủ " + normalizedId + " đang ngoại tuyến, không thể gửi lệnh mở.");
         }
-        compartmentRepository.findByLockerIdAndNumber(normalizedId, compartmentNumber)
+        if (!mqttPublisher.isConnected()) {
+            throw new LockerUnavailableException("Máy chủ đang mất kết nối tới hệ thống tủ khóa (MQTT). Vui lòng thử lại sau.");
+        }
+        // Khóa ngăn để 2 người bấm mở cùng lúc chỉ tạo ra 1 lệnh
+        compartmentRepository.lockByLockerIdAndNumber(normalizedId, compartmentNumber)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy ngăn #" + compartmentNumber + " của tủ " + normalizedId));
+        if (commandRepository.existsByLockerIdAndCompartmentNumberAndStatus(
+                normalizedId, compartmentNumber, CommandStatus.PENDING_OPEN)) {
+            throw new IllegalArgumentException("Lệnh mở ngăn vừa được gửi. Vui lòng chờ tủ phản hồi trong vài giây.");
+        }
 
         String correlationId = UUID.randomUUID().toString();
         LockerCommand cmd = new LockerCommand();
@@ -85,7 +105,7 @@ public class LockerCommandService {
         cmd.setReason(reason);
         commandRepository.save(cmd);
 
-        mqttPublisher.publishOpenCommand(normalizedId, compartmentNumber, correlationId);
+        AfterCommit.run(() -> mqttPublisher.publishOpenCommand(normalizedId, compartmentNumber, correlationId));
 
         if (purpose == CommandPurpose.MANUAL) {
             auditService.record(actor != null ? actor.getId() : null, "MANUAL_OPEN",
@@ -105,14 +125,17 @@ public class LockerCommandService {
     public int expireTimedOutCommands() {
         Instant cutoff = Instant.now().minusSeconds(openTimeoutSeconds);
         List<LockerCommand> timedOut = commandRepository.findByStatusAndCreatedAtBefore(CommandStatus.PENDING_OPEN, cutoff);
+        int marked = 0;
         for (LockerCommand cmd : timedOut) {
-            cmd.setStatus(CommandStatus.TIMED_OUT);
-            commandRepository.save(cmd);
+            if (commandRepository.markTimedOutIfPending(cmd.getCorrelationId()) == 0) {
+                continue;
+            }
+            marked++;
             auditService.record(cmd.getRequestedByUserId(), "OPEN_TIMEOUT",
                     "Quá " + openTimeoutSeconds + " giây không nhận door_opened cho "
                             + cmd.getLockerId() + " ngăn #" + cmd.getCompartmentNumber() + " (id=" + cmd.getCorrelationId() + ").");
         }
-        return timedOut.size();
+        return marked;
     }
 
     /**
@@ -127,10 +150,7 @@ public class LockerCommandService {
 
         for (Locker locker : lockerRepository.findAll()) {
             if (locker.getStatus() == LockerStatus.ONLINE
-                    && locker.getLastHeartbeatAt() != null
-                    && locker.getLastHeartbeatAt().isBefore(cutoff)) {
-                locker.setStatus(LockerStatus.OFFLINE);
-                lockerRepository.save(locker);
+                    && lockerRepository.markOfflineIfSilent(locker.getId(), cutoff) == 1) {
                 auditService.record(null, "LOCKER_OFFLINE",
                         "Tủ " + locker.getId() + " mất " + missedHeartbeatsOffline + " heartbeat liên tiếp -> OFFLINE.");
                 log.warn("Tu {} mat heartbeat qua {}s -> danh dau OFFLINE", locker.getId(), offlineThresholdSeconds);
@@ -141,9 +161,20 @@ public class LockerCommandService {
     }
 
     @Transactional(readOnly = true)
-    public LockerCommand getCommand(String correlationId) {
-        return commandRepository.findById(correlationId)
+    public LockerCommand getCommandForUser(String correlationId, User user) {
+        LockerCommand cmd = commandRepository.findById(correlationId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy lệnh mở: " + correlationId));
+        boolean isStaff = user.getRole() == Role.OPERATOR || user.getRole() == Role.ADMIN;
+        // Shipper vẫn theo dõi được đơn của mình khi nhân viên là người bấm mở lại ngăn
+        boolean related = user.getId().equals(cmd.getRequestedByUserId())
+                || (cmd.getDeliveryId() != null && deliveryRepository.findById(cmd.getDeliveryId())
+                        .filter(d -> d.getCourier().getId().equals(user.getId())
+                                || d.getRecipient().getId().equals(user.getId()))
+                        .isPresent());
+        if (!isStaff && !related) {
+            throw new ForbiddenActionException("Bạn không có quyền xem lệnh mở ngăn của người khác.");
+        }
+        return cmd;
     }
 
     public boolean isBrokerConnected() {

@@ -1,9 +1,8 @@
 package com.smartlocker.security;
 
-import com.smartlocker.auth.Role;
 import com.smartlocker.auth.User;
 import com.smartlocker.auth.UserRepository;
-import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -21,6 +20,7 @@ import java.util.Optional;
 /**
  * Bộ lọc đọc header "Authorization: Bearer <token>" ở mỗi yêu cầu API,
  * xác thực JWT và gắn đúng vai trò người dùng vào Spring SecurityContext.
+ * Vai trò luôn lấy từ CSDL (không lấy từ token) để khi Admin đổi vai trò thì quyền cũ mất hiệu lực ngay.
  */
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
@@ -42,24 +42,25 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String header = request.getHeader("Authorization");
         if (header != null && header.startsWith("Bearer ")) {
             String token = header.substring(7).trim();
-            try {
-                Claims claims = jwtService.parseClaims(token);
-                Long userId = jwtService.extractUserId(claims);
-                Role role = jwtService.extractRole(claims);
-
-                // Kiểm tra lại tài khoản còn hoạt động trong CSDL (nếu Admin vừa khóa thì chặn ngay)
-                Optional<User> userOpt = userRepository.findById(userId);
-                if (userOpt.isPresent() && userOpt.get().isActive()) {
-                    User user = userOpt.get();
-                    var authority = new SimpleGrantedAuthority("ROLE_" + role.name());
-                    var auth = new UsernamePasswordAuthenticationToken(user, null, List.of(authority));
-                    SecurityContextHolder.getContext().setAuthentication(auth);
-                }
-            } catch (Exception ignored) {
-                // Token sai hoặc hết hạn -> không gắn đăng nhập, Spring Security sẽ trả 401
-                SecurityContextHolder.clearContext();
-            }
+            // Kiểm tra lại tài khoản còn hoạt động trong CSDL (nếu Admin vừa khóa thì chặn ngay)
+            readUserId(token)
+                    .flatMap(userRepository::findById)
+                    .filter(User::isActive)
+                    .ifPresent(user -> {
+                        var authority = new SimpleGrantedAuthority("ROLE_" + user.getRole().name());
+                        var auth = new UsernamePasswordAuthenticationToken(user, null, List.of(authority));
+                        SecurityContextHolder.getContext().setAuthentication(auth);
+                    });
         }
         filterChain.doFilter(request, response);
+    }
+
+    // Token sai hoặc hết hạn -> coi như chưa đăng nhập, Spring Security sẽ trả 401
+    private Optional<Long> readUserId(String token) {
+        try {
+            return Optional.of(jwtService.extractUserId(jwtService.parseClaims(token)));
+        } catch (JwtException | IllegalArgumentException ex) {
+            return Optional.empty();
+        }
     }
 }

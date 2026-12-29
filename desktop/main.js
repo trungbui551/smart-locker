@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell } = require('electron');
+const { app, BrowserWindow, dialog, shell } = require('electron');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -16,6 +16,21 @@ const MIME_TYPES = {
 };
 
 let staticServer = null;
+let mainWindow = null;
+
+/**
+ * Đổi địa chỉ URL thành đường dẫn file trong thư mục renderer/.
+ * Trả về null nếu URL sai hoặc cố đi ra ngoài thư mục này (ví dụ /../../file-khac).
+ */
+function resolveRendererFile(rendererDir, requestUrl) {
+  try {
+    const cleanUrl = decodeURIComponent((requestUrl || '/').split('?')[0]);
+    const filePath = path.join(rendererDir, cleanUrl);
+    return filePath.startsWith(rendererDir + path.sep) ? filePath : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Khởi chạy máy chủ tĩnh siêu gọn ngay bên trong Electron để phục vụ thư mục renderer/.
@@ -25,11 +40,8 @@ function startRendererServer() {
   const rendererDir = path.join(__dirname, 'renderer');
 
   const server = http.createServer((req, res) => {
-    const cleanUrl = (req.url || '/').split('?')[0];
-    const requestedPath = cleanUrl === '/' ? '/index.html' : cleanUrl;
-    let filePath = path.join(rendererDir, requestedPath);
-
-    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+    let filePath = resolveRendererFile(rendererDir, req.url);
+    if (!filePath || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
       filePath = path.join(rendererDir, 'index.html');
     }
 
@@ -61,7 +73,7 @@ async function createMainWindow() {
   const { server, url } = await startRendererServer();
   staticServer = server;
 
-  const mainWindow = new BrowserWindow({
+  mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
     minWidth: 960,
@@ -75,16 +87,32 @@ async function createMainWindow() {
     },
   });
 
-  // Mở các liên kết ngoài (nếu có) bằng trình duyệt mặc định
+  // Mở các liên kết web ngoài (nếu có) bằng trình duyệt mặc định; bỏ qua mọi loại liên kết khác
   mainWindow.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
-    shell.openExternal(targetUrl);
+    if (/^https?:\/\//i.test(targetUrl)) shell.openExternal(targetUrl);
     return { action: 'deny' };
+  });
+  mainWindow.on('closed', () => {
+    mainWindow = null;
   });
 
   await mainWindow.loadURL(url);
 }
 
-app.whenReady().then(createMainWindow);
+// Chỉ cho chạy một cửa sổ ứng dụng: mở lần hai thì đưa cửa sổ đang có lên trước
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  });
+  app.whenReady().then(createMainWindow).catch((err) => {
+    dialog.showErrorBox('Smart Locker Desktop', `Không khởi động được ứng dụng: ${err.message}`);
+    app.quit();
+  });
+}
 
 app.on('window-all-closed', () => {
   if (staticServer) {

@@ -1,17 +1,15 @@
 package com.smartlocker.mqtt;
 
 import com.smartlocker.audit.AuditService;
-import com.smartlocker.auth.User;
-import com.smartlocker.auth.UserRepository;
 import com.smartlocker.delivery.Delivery;
 import com.smartlocker.delivery.DeliveryRepository;
+import com.smartlocker.delivery.DeliveryService;
 import com.smartlocker.delivery.DeliveryStatus;
 import com.smartlocker.locker.Compartment;
 import com.smartlocker.locker.CompartmentRepository;
 import com.smartlocker.locker.CompartmentStatus;
-import com.smartlocker.locker.Locker;
 import com.smartlocker.locker.LockerRepository;
-import com.smartlocker.locker.LockerStatus;
+import com.smartlocker.otp.KeypadResult;
 import com.smartlocker.otp.OtpService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,14 +17,17 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.EnumSet;
 import java.util.Optional;
 
 /**
  * Xử lý các sự kiện gửi từ tủ khóa ESP32 lên Backend theo docs/mqtt-contract.md:
  * - heartbeat -> cập nhật last_heartbeat_at & khôi phục ONLINE
- * - door_opened -> đánh dấu lệnh OPENED (bỏ qua nếu trùng correlationId)
- * - door_closed -> hoàn tất DROPOFF (chuyển READY + sinh OTP) hoặc PICKUP (chuyển PICKED_UP + ngăn FREE)
+ * - door_opened -> đánh dấu lệnh OPENED (bỏ qua nếu trùng correlationId); nếu là lấy hàng thì OTP hết hiệu lực
+ * - door_closed -> hoàn tất DROPOFF (READY + sinh OTP), PICKUP (PICKED_UP + ngăn FREE) hoặc RETRIEVE (RETURNED + ngăn FREE)
  * - fault -> đánh dấu ngăn FAULT & ghi nhật ký cảnh báo
+ *
+ * Sự kiện tới muộn sau khi lệnh đã TIMED_OUT vẫn được xử lý, vì cửa tủ thật sự đã mở/đóng.
  */
 @Service
 public class MqttEventHandler {
@@ -37,7 +38,7 @@ public class MqttEventHandler {
     private final CompartmentRepository compartmentRepository;
     private final LockerCommandRepository commandRepository;
     private final DeliveryRepository deliveryRepository;
-    private final UserRepository userRepository;
+    private final DeliveryService deliveryService;
     private final OtpService otpService;
     private final AuditService auditService;
     private final MqttPublisher mqttPublisher;
@@ -47,7 +48,7 @@ public class MqttEventHandler {
             CompartmentRepository compartmentRepository,
             LockerCommandRepository commandRepository,
             DeliveryRepository deliveryRepository,
-            UserRepository userRepository,
+            DeliveryService deliveryService,
             OtpService otpService,
             AuditService auditService,
             MqttPublisher mqttPublisher
@@ -56,7 +57,7 @@ public class MqttEventHandler {
         this.compartmentRepository = compartmentRepository;
         this.commandRepository = commandRepository;
         this.deliveryRepository = deliveryRepository;
-        this.userRepository = userRepository;
+        this.deliveryService = deliveryService;
         this.otpService = otpService;
         this.auditService = auditService;
         this.mqttPublisher = mqttPublisher;
@@ -64,144 +65,177 @@ public class MqttEventHandler {
 
     @Transactional
     public void handleHeartbeat(String lockerId) {
-        Optional<Locker> lockerOpt = lockerRepository.findById(lockerId.trim().toUpperCase());
-        if (lockerOpt.isEmpty()) {
+        String id = lockerId.trim().toUpperCase();
+        if (lockerRepository.touchHeartbeat(id, Instant.now()) == 0) {
             log.warn("Nhan heartbeat tu tu khong ton tai: {}", lockerId);
             return;
         }
-        Locker locker = lockerOpt.get();
-        boolean wasOffline = locker.getStatus() == LockerStatus.OFFLINE;
-        locker.setLastHeartbeatAt(Instant.now());
-        locker.setStatus(LockerStatus.ONLINE);
-        lockerRepository.save(locker);
-
-        if (wasOffline) {
-            auditService.record(null, "LOCKER_ONLINE", "Tủ " + locker.getId() + " đã có heartbeat trở lại (ONLINE).");
+        if (lockerRepository.markOnlineIfOffline(id) == 1) {
+            auditService.record(null, "LOCKER_ONLINE", "Tủ " + id + " đã có heartbeat (ONLINE).");
         }
     }
 
-    @Transactional
+    // Không đặt @Transactional ở đây: nếu gửi lệnh mở thất bại thì vẫn phải báo được lên màn hình LCD
     public void handleKeypadOtpSubmit(String lockerId, String otpCode) {
-        String normalizedLockerId = lockerId.trim().toUpperCase();
-        boolean ok = otpService.verifyKeypadOtpForLocker(normalizedLockerId, otpCode);
-        if (!ok) {
-            mqttPublisher.publishDisplayMessage(normalizedLockerId, "SAI MA OTP!", "Vui long thu lai");
+        String id = lockerId.trim().toUpperCase();
+        if (!lockerRepository.existsById(id)) {
+            log.warn("Nhan OTP tu tu khong ton tai: {}", lockerId);
+            return;
+        }
+        KeypadResult result;
+        try {
+            result = otpService.verifyKeypadOtpForLocker(id, otpCode);
+        } catch (RuntimeException ex) {
+            log.warn("Khong mo duoc ngan tu ban phim tu {}: {}", id, ex.getMessage());
+            result = KeypadResult.unavailable();
+        }
+        if (result.outcome() != KeypadResult.Outcome.OPENING) {
+            mqttPublisher.publishDisplayMessage(id, result.line1(), result.line2());
         }
     }
 
     @Transactional
     public void handleEvent(String lockerId, String type, Integer compartmentNumber, String correlationId) {
-        String normalizedLockerId = lockerId.trim().toUpperCase();
+        String id = lockerId.trim().toUpperCase();
         if (type == null || compartmentNumber == null) {
-            log.warn("Bo qua su kien MQTT thieu du lieu tu tu {}", normalizedLockerId);
+            log.warn("Bo qua su kien MQTT thieu du lieu tu tu {}", id);
             return;
         }
 
-        // Kiểm tra ngăn tồn tại (PRD mục ⑤: bỏ qua sự kiện cho ngăn không tồn tại và ghi log)
-        Optional<Compartment> compOpt = compartmentRepository.findByLockerIdAndNumber(normalizedLockerId, compartmentNumber);
+        // Kiểm tra ngăn tồn tại (PRD mục ⑤: bỏ qua sự kiện cho ngăn không tồn tại và ghi log).
+        // Đồng thời khóa ngăn để không chạy song song với thao tác trên Web/App của cùng ngăn này.
+        Optional<Compartment> compOpt = compartmentRepository.lockByLockerIdAndNumber(id, compartmentNumber);
         if (compOpt.isEmpty()) {
-            log.warn("Bo qua su kien {} cho ngan khong ton tai {} #{}", type, normalizedLockerId, compartmentNumber);
+            log.warn("Bo qua su kien {} cho ngan khong ton tai {} #{}", type, id, compartmentNumber);
             auditService.record(null, "MQTT_UNKNOWN_COMPARTMENT",
-                    "Nhận sự kiện " + type + " cho ngăn không tồn tại " + normalizedLockerId + " #" + compartmentNumber);
+                    "Nhận sự kiện " + type + " cho ngăn không tồn tại " + id + " #" + compartmentNumber);
             return;
         }
 
+        Compartment compartment = compOpt.get();
         switch (type.trim().toLowerCase()) {
-            case "door_opened" -> handleDoorOpened(normalizedLockerId, compartmentNumber, correlationId);
-            case "door_closed" -> handleDoorClosed(normalizedLockerId, compartmentNumber, correlationId, compOpt.get());
-            case "fault" -> handleFault(normalizedLockerId, compartmentNumber, correlationId, compOpt.get());
+            case "door_opened" -> findCommand(id, compartmentNumber, correlationId, type).ifPresent(this::handleDoorOpened);
+            case "door_closed" -> findCommand(id, compartmentNumber, correlationId, type)
+                    .ifPresent(cmd -> handleDoorClosed(cmd, compartment));
+            case "fault" -> handleFault(id, compartment);
             default -> log.warn("Loai su kien MQTT khong ho tro: {}", type);
         }
     }
 
-    private void handleDoorOpened(String lockerId, int compartmentNumber, String correlationId) {
+    // Chỉ chấp nhận sự kiện khớp đúng tủ và đúng ngăn của lệnh, tránh tủ này làm hoàn tất đơn ở tủ khác
+    private Optional<LockerCommand> findCommand(String lockerId, int number, String correlationId, String type) {
         if (correlationId == null || correlationId.isBlank()) {
-            return;
+            return Optional.empty();
         }
         Optional<LockerCommand> cmdOpt = commandRepository.findById(correlationId);
         if (cmdOpt.isEmpty()) {
-            log.warn("Nhan door_opened voi correlationId khong ton tai: {}", correlationId);
-            return;
+            log.warn("Nhan {} voi correlationId khong ton tai: {}", type, correlationId);
+            return Optional.empty();
         }
         LockerCommand cmd = cmdOpt.get();
-        // Bỏ qua lệnh trùng correlationId (idempotent)
-        if (cmd.getStatus() != CommandStatus.PENDING_OPEN) {
-            log.info("Bo qua su kien door_opened trung correlationId={} (trang thai={})", correlationId, cmd.getStatus());
+        if (!cmd.getLockerId().equals(lockerId) || cmd.getCompartmentNumber() != number) {
+            log.warn("Bo qua {} tu {} #{}: lenh {} thuoc {} #{}", type, lockerId, number,
+                    correlationId, cmd.getLockerId(), cmd.getCompartmentNumber());
+            auditService.record(null, "MQTT_MISMATCH", "Bỏ qua sự kiện " + type + " từ " + lockerId + " ngăn #" + number
+                    + " vì lệnh thuộc " + cmd.getLockerId() + " ngăn #" + cmd.getCompartmentNumber() + ".");
+            return Optional.empty();
+        }
+        return cmdOpt;
+    }
+
+    private void handleDoorOpened(LockerCommand cmd) {
+        // Bỏ qua sự kiện trùng (idempotent)
+        if (cmd.getStatus() != CommandStatus.PENDING_OPEN && cmd.getStatus() != CommandStatus.TIMED_OUT) {
+            log.info("Bo qua door_opened trung correlationId={} (trang thai={})", cmd.getCorrelationId(), cmd.getStatus());
             return;
         }
 
         cmd.setStatus(CommandStatus.OPENED);
         cmd.setOpenedAt(Instant.now());
         commandRepository.save(cmd);
-        auditService.record(cmd.getRequestedByUserId(), "DOOR_OPENED",
-                "Tủ " + lockerId + " ngăn #" + compartmentNumber + " đã mở (correlationId=" + correlationId + ").");
+        auditService.record(cmd.getRequestedByUserId(), "DOOR_OPENED", "Tủ " + cmd.getLockerId()
+                + " ngăn #" + cmd.getCompartmentNumber() + " đã mở (correlationId=" + cmd.getCorrelationId() + ").");
+
+        if (cmd.getPurpose() == CommandPurpose.PICKUP && cmd.getDeliveryId() != null) {
+            otpService.markOtpUsed(cmd.getDeliveryId());
+        }
     }
 
-    private void handleDoorClosed(String lockerId, int compartmentNumber, String correlationId, Compartment compartment) {
-        if (correlationId == null || correlationId.isBlank()) {
-            return;
-        }
-        Optional<LockerCommand> cmdOpt = commandRepository.findById(correlationId);
-        if (cmdOpt.isEmpty()) {
-            log.warn("Nhan door_closed voi correlationId khong ton tai: {}", correlationId);
-            return;
-        }
-        LockerCommand cmd = cmdOpt.get();
-        // Bỏ qua sự kiện đóng cửa gửi trùng
-        if (cmd.getStatus() == CommandStatus.CLOSED || cmd.getStatus() == CommandStatus.TIMED_OUT) {
-            log.info("Bo qua su kien door_closed trung correlationId={} (trang thai={})", correlationId, cmd.getStatus());
+    private void handleDoorClosed(LockerCommand cmd, Compartment compartment) {
+        if (cmd.getStatus() == CommandStatus.CLOSED) {
+            log.info("Bo qua door_closed trung correlationId={}", cmd.getCorrelationId());
             return;
         }
 
+        Instant now = Instant.now();
         cmd.setStatus(CommandStatus.CLOSED);
-        cmd.setClosedAt(Instant.now());
+        cmd.setClosedAt(now);
         commandRepository.save(cmd);
 
-        auditService.record(cmd.getRequestedByUserId(), "DOOR_CLOSED",
-                "Tủ " + lockerId + " ngăn #" + compartmentNumber + " đã đóng (correlationId=" + correlationId + ").");
+        auditService.record(cmd.getRequestedByUserId(), "DOOR_CLOSED", "Tủ " + cmd.getLockerId()
+                + " ngăn #" + cmd.getCompartmentNumber() + " đã đóng (correlationId=" + cmd.getCorrelationId() + ").");
 
         if (cmd.getDeliveryId() == null) {
             return;
         }
-
-        if (cmd.getPurpose() == CommandPurpose.DROPOFF) {
-            // Shipper đóng cửa -> chuyển đơn STORING sang READY và phát hành OTP đa kênh
-            Delivery delivery = deliveryRepository.findById(cmd.getDeliveryId()).orElse(null);
-            if (delivery != null && delivery.getStatus() == DeliveryStatus.STORING) {
-                User actor = cmd.getRequestedByUserId() != null
-                        ? userRepository.findById(cmd.getRequestedByUserId()).orElse(delivery.getCourier())
-                        : delivery.getCourier();
-                otpService.markDeliveryReadyAndIssueOtp(delivery.getId(), actor);
+        Delivery delivery = deliveryRepository.findById(cmd.getDeliveryId()).orElse(null);
+        if (delivery == null) {
+            return;
+        }
+        switch (cmd.getPurpose()) {
+            case DROPOFF -> {
+                if (delivery.getStatus() == DeliveryStatus.STORING) {
+                    otpService.completeDropoff(delivery, cmd.getRequestedByUserId());
+                }
             }
-        } else if (cmd.getPurpose() == CommandPurpose.PICKUP) {
-            // Người nhận đóng cửa -> đơn hoàn tất PICKED_UP và trả ngăn về FREE
-            Delivery delivery = deliveryRepository.findById(cmd.getDeliveryId()).orElse(null);
-            if (delivery != null && delivery.getStatus() == DeliveryStatus.READY) {
-                delivery.setStatus(DeliveryStatus.PICKED_UP);
-                delivery.setPickedUpAt(Instant.now());
-                deliveryRepository.save(delivery);
-
-                compartment.setStatus(CompartmentStatus.FREE);
-                compartmentRepository.save(compartment);
-
-                auditService.record(delivery.getRecipient().getId(), "PICKUP_COMPLETED",
-                        "Đơn #" + delivery.getId() + " hoàn tất lấy hàng; " + lockerId + " ngăn #" + compartmentNumber + " trở về FREE.");
+            case PICKUP -> {
+                // EXPIRED: đơn vừa quá hạn đúng lúc người nhận đang mở cửa lấy hàng
+                if (delivery.getStatus() == DeliveryStatus.READY || delivery.getStatus() == DeliveryStatus.EXPIRED) {
+                    otpService.markOtpUsed(delivery.getId());
+                    delivery.setPickedUpAt(now);
+                    finish(delivery, DeliveryStatus.PICKED_UP, compartment, delivery.getRecipient().getId(),
+                            "PICKUP_COMPLETED", "hoàn tất lấy hàng");
+                }
+            }
+            case RETRIEVE -> {
+                if (delivery.getStatus() == DeliveryStatus.EXPIRED) {
+                    finish(delivery, DeliveryStatus.RETURNED, compartment, cmd.getRequestedByUserId(),
+                            "DELIVERY_RETURNED", "quá hạn đã được nhân viên lấy ra để trả lại");
+                }
+            }
+            case MANUAL -> {
+                // Mở thủ công không gắn với đơn nào
             }
         }
     }
 
-    private void handleFault(String lockerId, int compartmentNumber, String correlationId, Compartment compartment) {
+    private void finish(Delivery delivery, DeliveryStatus status, Compartment compartment,
+                        Long actorId, String action, String detail) {
+        delivery.setStatus(status);
+        deliveryRepository.save(delivery);
+        deliveryService.releaseCompartment(compartment);
+        auditService.record(actorId, action, "Đơn #" + delivery.getId() + " " + detail + "; "
+                + compartment.getLocker().getId() + " ngăn #" + compartment.getNumber()
+                + " chuyển về " + compartment.getStatus() + ".");
+    }
+
+    private void handleFault(String lockerId, Compartment compartment) {
+        // Tủ có thể báo lỗi nhiều lần liên tiếp: chỉ ghi nhận lần đầu
+        if (compartment.getStatus() == CompartmentStatus.FAULT) {
+            return;
+        }
         compartment.setStatus(CompartmentStatus.FAULT);
         compartmentRepository.save(compartment);
 
-        if (correlationId != null && !correlationId.isBlank()) {
-            commandRepository.findById(correlationId).ifPresent(cmd -> {
-                cmd.setStatus(CommandStatus.FAULT);
-                commandRepository.save(cmd);
-            });
-        }
+        // Người đang chờ mở ngăn này cần được báo lỗi ngay thay vì chờ hết giờ
+        commandRepository.findByLockerIdAndCompartmentNumberAndStatusIn(
+                lockerId, compartment.getNumber(), EnumSet.of(CommandStatus.PENDING_OPEN, CommandStatus.OPENED)
+        ).forEach(cmd -> {
+            cmd.setStatus(CommandStatus.FAULT);
+            commandRepository.save(cmd);
+        });
 
         auditService.record(null, "DOOR_FAULT",
-                "Cảnh báo lỗi (fault) tại tủ " + lockerId + " ngăn #" + compartmentNumber + ".");
+                "Cảnh báo lỗi (fault) tại tủ " + lockerId + " ngăn #" + compartment.getNumber() + ".");
     }
 }

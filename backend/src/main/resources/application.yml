@@ -30,10 +30,25 @@ spring:
           auth: true
           starttls:
             enable: true
+          # Giới hạn thời gian chờ (mili giây) để máy chủ mail bị treo không làm kẹt luồng gửi tin
+          connectiontimeout: 10000
+          timeout: 20000
+          writetimeout: 20000
+  task:
+    scheduling:
+      pool:
+        size: 3
+    execution:
+      # Khi tắt máy chủ, chờ gửi xong các email/SMS đang dở
+      shutdown:
+        await-termination: true
+        await-termination-period: 20s
 
 # Cấu hình ứng dụng lấy từ biến môi trường (.env)
 app:
   seed-demo-users: ${APP_SEED_DEMO_USERS:true}
+  # Mật khẩu 4 tài khoản mẫu. Để trống = mật khẩu mặc định ghi trong README (chỉ nên dùng khi chạy local)
+  demo-password: ${APP_DEMO_PASSWORD:}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,https://localhost,http://localhost}
   mqtt:
@@ -50,6 +65,7 @@ app:
     jwt-expiration-minutes: ${JWT_EXPIRATION_MINUTES:720}
     otp-secret: ${OTP_SECRET:local-dev-only-otp-secret-key-please-change-me-32chars}
     reset-token-minutes: ${RESET_TOKEN_MINUTES:15}
+    reset-cooldown-seconds: ${RESET_COOLDOWN_SECONDS:60}
   mail:
     # log | smtp | oauth2
     mode: ${MAIL_MODE:log}
@@ -62,6 +78,9 @@ app:
     expiration-hours: ${OTP_EXPIRATION_HOURS:24}
     max-failed-attempts: ${OTP_MAX_FAILED_ATTEMPTS:3}
     resend-cooldown-seconds: ${OTP_RESEND_COOLDOWN_SECONDS:30}
+    # Khóa tạm bàn phím trên tủ sau N lần nhập sai liên tiếp (lần đầu khóa 60 giây, sau đó tăng gấp đôi)
+    keypad-max-failed-attempts: ${OTP_KEYPAD_MAX_FAILED_ATTEMPTS:3}
+    keypad-lock-seconds: ${OTP_KEYPAD_LOCK_SECONDS:60}
   sms:
     enabled: ${SMS_ENABLED:false}
     provider: ${SMS_PROVIDER:twilio}

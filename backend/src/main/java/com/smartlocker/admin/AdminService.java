@@ -5,6 +5,10 @@ import com.smartlocker.auth.AuthDtos;
 import com.smartlocker.auth.Role;
 import com.smartlocker.auth.User;
 import com.smartlocker.auth.UserRepository;
+import com.smartlocker.common.PasswordRules;
+import com.smartlocker.common.PhoneNumbers;
+import com.smartlocker.delivery.DeliveryRepository;
+import com.smartlocker.delivery.DeliveryStatus;
 import com.smartlocker.locker.Compartment;
 import com.smartlocker.locker.CompartmentRepository;
 import com.smartlocker.locker.CompartmentSize;
@@ -13,11 +17,11 @@ import com.smartlocker.locker.Locker;
 import com.smartlocker.locker.LockerController;
 import com.smartlocker.locker.LockerRepository;
 import com.smartlocker.locker.LockerStatus;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
 import java.util.List;
 
 /**
@@ -33,6 +37,7 @@ public class AdminService {
     private final UserRepository userRepository;
     private final LockerRepository lockerRepository;
     private final CompartmentRepository compartmentRepository;
+    private final DeliveryRepository deliveryRepository;
     private final PasswordEncoder passwordEncoder;
     private final AuditService auditService;
 
@@ -40,19 +45,21 @@ public class AdminService {
             UserRepository userRepository,
             LockerRepository lockerRepository,
             CompartmentRepository compartmentRepository,
+            DeliveryRepository deliveryRepository,
             PasswordEncoder passwordEncoder,
             AuditService auditService
     ) {
         this.userRepository = userRepository;
         this.lockerRepository = lockerRepository;
         this.compartmentRepository = compartmentRepository;
+        this.deliveryRepository = deliveryRepository;
         this.passwordEncoder = passwordEncoder;
         this.auditService = auditService;
     }
 
     @Transactional(readOnly = true)
     public List<AuthDtos.UserProfileResponse> listUsers() {
-        return userRepository.findAll().stream()
+        return userRepository.findAll(Sort.by("id")).stream()
                 .map(AuthDtos.UserProfileResponse::from)
                 .toList();
     }
@@ -61,7 +68,7 @@ public class AdminService {
     public AuthDtos.UserProfileResponse createUser(User admin, AdminDtos.CreateUserRequest req) {
         String username = req.username().trim();
         String email = req.email().trim().toLowerCase();
-        String phone = req.phone().trim();
+        String phone = PhoneNumbers.requireValid(req.phone());
 
         if (userRepository.existsByUsernameIgnoreCase(username)) {
             throw new IllegalArgumentException("Tên đăng nhập đã tồn tại.");
@@ -78,7 +85,7 @@ public class AdminService {
         user.setEmail(email);
         user.setPhone(phone);
         user.setFullName(req.fullName().trim());
-        user.setPasswordHash(passwordEncoder.encode(req.password()));
+        user.setPasswordHash(passwordEncoder.encode(PasswordRules.requireValid(req.password())));
         user.setRole(req.role());
         user.setActive(true);
 
@@ -92,6 +99,17 @@ public class AdminService {
     public AuthDtos.UserProfileResponse updateUserRole(User admin, Long userId, Role nextRole) {
         User target = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tài khoản #" + userId));
+        if (target.getRole() == nextRole) {
+            return AuthDtos.UserProfileResponse.from(target);
+        }
+        if (target.getId().equals(admin.getId())) {
+            throw new IllegalArgumentException("Không thể tự đổi vai trò của tài khoản đang đăng nhập.");
+        }
+        // Đổi vai trò lúc còn đơn dở dang sẽ làm người đó không xem hoặc không nhận được đơn của mình nữa
+        if (deliveryRepository.existsForUserWithStatusIn(target.getId(), DeliveryStatus.HOLDING_COMPARTMENT)) {
+            throw new IllegalArgumentException("Tài khoản " + target.getUsername()
+                    + " còn đơn hàng chưa hoàn tất nên chưa thể đổi vai trò.");
+        }
         target.setRole(nextRole);
         User saved = userRepository.save(target);
         auditService.record(admin.getId(), "ADMIN_USER_UPDATE",
@@ -124,8 +142,8 @@ public class AdminService {
         locker.setId(lockerId);
         locker.setName(req.name().trim());
         locker.setLocation(req.location() == null ? "" : req.location().trim());
-        locker.setStatus(LockerStatus.ONLINE);
-        locker.setLastHeartbeatAt(Instant.now());
+        // Tủ chỉ ONLINE khi thiết bị thật gửi heartbeat đầu tiên
+        locker.setStatus(LockerStatus.OFFLINE);
         lockerRepository.save(locker);
 
         // Mặc định tạo 6 ngăn đủ 3 cỡ (2 Nhỏ, 2 Vừa, 2 Lớn) theo PRD
@@ -145,6 +163,19 @@ public class AdminService {
 
         auditService.record(admin.getId(), "ADMIN_LOCKER_CREATE",
                 "Thêm tủ mới " + lockerId + " (" + locker.getName() + ") gồm 6 ngăn.");
+        return toLockerView(locker);
+    }
+
+    @Transactional
+    public LockerController.LockerView updateLocker(User admin, String lockerId, AdminDtos.UpdateLockerRequest req) {
+        String id = lockerId.trim().toUpperCase();
+        Locker locker = lockerRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tủ " + id));
+        locker.setName(req.name().trim());
+        locker.setLocation(req.location() == null ? "" : req.location().trim());
+        lockerRepository.save(locker);
+        auditService.record(admin.getId(), "ADMIN_LOCKER_UPDATE",
+                "Sửa thông tin tủ " + id + ": " + locker.getName() + " — " + locker.getLocation());
         return toLockerView(locker);
     }
 
@@ -179,9 +210,10 @@ public class AdminService {
             CompartmentSize size
     ) {
         String id = lockerId.trim().toUpperCase();
-        Compartment comp = compartmentRepository.findByLockerIdAndNumber(id, compartmentNumber)
+        Compartment comp = compartmentRepository.lockByLockerIdAndNumber(id, compartmentNumber)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy ngăn #" + compartmentNumber + " của tủ " + id));
-        if (comp.getStatus() == CompartmentStatus.OCCUPIED) {
+        if (comp.getStatus() == CompartmentStatus.OCCUPIED || deliveryRepository
+                .findFirstByCompartmentIdAndStatusIn(comp.getId(), DeliveryStatus.HOLDING_COMPARTMENT).isPresent()) {
             throw new IllegalArgumentException("Không thể đổi kích cỡ ngăn đang chứa hàng.");
         }
         comp.setSize(size);

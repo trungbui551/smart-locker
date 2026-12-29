@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Box,
@@ -14,8 +14,10 @@ import {
   ShieldAlert,
   Unlock,
 } from 'lucide-react';
-import { commandApi, deliveryApi } from '../api/client';
+import { deliveryApi } from '../api/client';
+import { DELIVERY_STATUS_LABELS } from '../data/labels';
 import { getSizeLabel } from '../data/mockData';
+import { useCommandStatus } from '../hooks/useCommandStatus';
 
 /**
  * Màn hình S6 — Chi tiết đơn & Mở ngăn bằng mã OTP (nối API thật + polling lệnh MQTT Wokwi)
@@ -39,64 +41,62 @@ export default function ScreenS6OtpPickup({
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [activeCorrId, setActiveCorrId] = useState(null);
-  const [cmdStatus, setCmdStatus] = useState(null);
   const inputRefs = useRef([]);
+  const deliveryId = activeDelivery?.id;
+  const deliveryStatus = activeDelivery?.status;
 
   // Tải trạng thái & mã OTP thật từ Backend cho đơn đang chọn
-  const loadOtp = async (deliveryId) => {
-    if (!deliveryId) return;
+  const loadOtp = useCallback(async (id) => {
+    if (!id) return;
     try {
-      const info = await deliveryApi.getOtp(deliveryId);
+      const info = await deliveryApi.getOtp(id);
       setOtpInfo(info);
     } catch {
       setOtpInfo(null);
     }
-  };
+  }, []);
 
+  // Chuyển sang đơn khác: xóa sạch ô nhập và thông báo của đơn cũ
   useEffect(() => {
     setDigits(['', '', '', '', '', '']);
     setFeedback(null);
     setActiveCorrId(null);
-    setCmdStatus(null);
-    if (activeDelivery && activeDelivery.status === 'READY') {
-      loadOtp(activeDelivery.id);
+    setOtpInfo(null);
+  }, [deliveryId]);
+
+  // Đơn đổi trạng thái: chỉ tải lại OTP, giữ nguyên thông báo "đã hoàn tất" đang hiện
+  useEffect(() => {
+    if (deliveryStatus === 'READY') {
+      loadOtp(deliveryId);
     } else {
       setOtpInfo(null);
     }
-  }, [activeDelivery?.id, activeDelivery?.status]);
+  }, [deliveryId, deliveryStatus, loadOtp]);
 
-  // Theo dõi trạng thái lệnh mở cửa thật từ Wokwi (PENDING_OPEN -> OPENED -> CLOSED / TIMED_OUT)
-  useEffect(() => {
-    if (!activeCorrId) return undefined;
-    const timer = setInterval(async () => {
-      try {
-        const res = await commandApi.getStatus(activeCorrId);
-        setCmdStatus(res.status);
-        if (res.status === 'OPENED') {
-          setFeedback({
-            type: 'success',
-            message: `Tủ ${res.lockerId} ngăn #${res.compartmentNumber} đã mở khóa (door_opened)! Hãy lấy hàng và bấm nút XANH đóng cửa trên Wokwi.`,
-          });
-        } else if (res.status === 'CLOSED') {
-          setFeedback({
-            type: 'success',
-            message: `Cảm biến xác nhận cửa đã đóng (door_closed). Đơn #${activeDelivery.id} đã hoàn tất!`,
-          });
-          setActiveCorrId(null);
-          onRefreshDeliveries();
-        } else if (res.status === 'TIMED_OUT') {
-          setFeedback({
-            type: 'error',
-            message: 'Quá 10 giây không nhận được tín hiệu cửa mở từ tủ. Vui lòng kiểm tra tủ Wokwi đang chạy.',
-          });
-          setActiveCorrId(null);
-        }
-      } catch {
-        // Bỏ qua lỗi mạng tạm thời trong lúc poll
-      }
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [activeCorrId, activeDelivery?.id, onRefreshDeliveries]);
+  // Theo dõi lệnh mở cửa thật từ tủ (PENDING_OPEN -> OPENED -> CLOSED, hoặc TIMED_OUT / FAULT)
+  const cmdStatus = useCommandStatus(activeCorrId, (cmd) => {
+    if (cmd.status === 'OPENED') {
+      setFeedback({
+        type: 'success',
+        message: `Tủ ${cmd.lockerId} ngăn #${cmd.compartmentNumber} đã mở! Hãy lấy hàng rồi đóng cửa (nút XANH trên Wokwi).`,
+      });
+      loadOtp(deliveryId);
+    } else if (cmd.status === 'CLOSED') {
+      setFeedback({ type: 'success', message: `Cửa đã đóng. Đơn #${cmd.deliveryId} đã hoàn tất, cảm ơn bạn!` });
+      onRefreshDeliveries();
+    } else if (cmd.status === 'TIMED_OUT') {
+      setFeedback({
+        type: 'error',
+        message: 'Quá 10 giây tủ chưa báo mở cửa. Mã OTP của bạn vẫn còn hiệu lực: hãy kiểm tra tủ rồi bấm mở lại.',
+      });
+    } else if (cmd.status === 'FAULT') {
+      setFeedback({
+        type: 'error',
+        message: 'Tủ báo lỗi ở ngăn này. Nếu cửa đang mở, hãy lấy hàng rồi đóng cửa lại; nếu cửa chưa mở, hãy liên hệ nhân viên vận hành.',
+      });
+      loadOtp(deliveryId);
+    }
+  });
 
   if (!activeDelivery) {
     return (
@@ -104,7 +104,7 @@ export default function ScreenS6OtpPickup({
         <Box className={`w-10 h-10 ${t.accentText} mx-auto mb-3`} aria-hidden="true" />
         <h2 className={`text-lg font-bold ${t.heading}`}>Bạn chưa có đơn hàng nào</h2>
         <p className={`text-sm ${t.mutedText} mt-1`}>
-          Hãy đăng nhập Shipper tạo đơn gửi hàng vào tủ để kiểm thử nhận hàng bằng OTP.
+          Khi shipper gửi hàng cho bạn, đơn sẽ hiện ở đây kèm mã OTP để mở ngăn.
         </p>
       </div>
     );
@@ -118,15 +118,17 @@ export default function ScreenS6OtpPickup({
       setDigits(next);
       return;
     }
-    if (clean.length > 1) {
+    // Dán hoặc tự điền cả mã
+    if (clean.length > 2) {
       const next = ['', '', '', '', '', ''];
       clean.slice(0, 6).split('').forEach((ch, idx) => { next[idx] = ch; });
       setDigits(next);
       inputRefs.current[Math.min(clean.length, 5)]?.focus();
       return;
     }
+    // Gõ đè lên ô đã có số: chỉ thay số ở ô đó, không xóa các ô còn lại
     const next = [...digits];
-    next[index] = clean;
+    next[index] = (clean.length === 2 ? clean.replace(digits[index], '') : clean).slice(0, 1);
     setDigits(next);
     if (index < 5) inputRefs.current[index + 1]?.focus();
   };
@@ -149,10 +151,9 @@ export default function ScreenS6OtpPickup({
     try {
       const res = await deliveryApi.verifyOtp(activeDelivery.id, code);
       setActiveCorrId(res.correlationId);
-      setCmdStatus('PENDING_OPEN');
       setFeedback({
         type: 'info',
-        message: `${res.message} Đang chờ cảm biến tủ Wokwi báo door_opened (tối đa 10 giây)...`,
+        message: `${res.message} Đang chờ tủ báo mở cửa (tối đa 10 giây)...`,
       });
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
@@ -180,14 +181,14 @@ export default function ScreenS6OtpPickup({
     }
   };
 
+  const waitingForLocker = cmdStatus === 'PENDING_OPEN' || cmdStatus === 'OPENED';
   const isDisabled =
     submitting ||
     activeDelivery.status !== 'READY' ||
     otpInfo?.locked ||
     otpInfo?.expired ||
     otpInfo?.used ||
-    cmdStatus === 'PENDING_OPEN' ||
-    cmdStatus === 'OPENED';
+    waitingForLocker;
 
   return (
     <div className="grid grid-cols-1 @4xl:grid-cols-12 gap-5 items-start">
@@ -205,7 +206,7 @@ export default function ScreenS6OtpPickup({
           >
             {deliveries.map((d) => (
               <option key={d.id} value={d.id}>
-                Đơn #{d.id} · {d.lockerId} Ngăn #{d.compartmentNumber} ({d.status})
+                Đơn #{d.id} · {d.lockerId} Ngăn #{d.compartmentNumber} ({DELIVERY_STATUS_LABELS[d.status] || d.status})
               </option>
             ))}
           </select>
@@ -222,7 +223,7 @@ export default function ScreenS6OtpPickup({
                 {activeDelivery.lockerId} — {activeDelivery.lockerName}
               </h2>
               <p className={`text-xs ${t.mutedText} mt-1`}>
-                Trạng thái: <strong>{activeDelivery.status}</strong> · Cỡ {getSizeLabel(activeDelivery.packageSize)}
+                Trạng thái: <strong>{DELIVERY_STATUS_LABELS[activeDelivery.status] || activeDelivery.status}</strong> · Cỡ {getSizeLabel(activeDelivery.packageSize)}
               </p>
             </div>
             <div className={`${t.compHighlight} px-4 py-2 text-center shrink-0`}>
@@ -250,9 +251,11 @@ export default function ScreenS6OtpPickup({
                     <button
                       type="button"
                       onClick={() => {
-                        navigator.clipboard?.writeText(otpInfo.otpCode);
-                        setCopied(true);
-                        setTimeout(() => setCopied(false), 1500);
+                        // Trình duyệt có thể không cho chép (trang không bảo mật): khi đó không báo "Đã chép"
+                        navigator.clipboard?.writeText(otpInfo.otpCode).then(() => {
+                          setCopied(true);
+                          setTimeout(() => setCopied(false), 1500);
+                        }, () => {});
                       }}
                       className={`min-h-[34px] px-2.5 inline-flex items-center gap-1 text-xs font-semibold cursor-pointer ${t.subtleBtn}`}
                     >
@@ -291,7 +294,7 @@ export default function ScreenS6OtpPickup({
             </p>
           </div>
           <span className={`text-xs font-semibold px-3 py-1 rounded-full ${otpInfo?.locked ? t.badgeError : t.badgeReady}`}>
-            {otpInfo?.locked ? 'Đã khóa (sai 3/3)' : activeDelivery.status}
+            {otpInfo?.locked ? 'Đã khóa do nhập sai' : DELIVERY_STATUS_LABELS[activeDelivery.status] || activeDelivery.status}
           </span>
         </div>
 
@@ -315,6 +318,12 @@ export default function ScreenS6OtpPickup({
               <RefreshCw className="w-4 h-4" aria-hidden="true" />
               Xin cấp lại mã mới
             </button>
+          </div>
+        )}
+
+        {otpInfo?.used && activeDelivery.status === 'READY' && cmdStatus !== 'OPENED' && (
+          <div className={`p-4 rounded-xl border text-sm ${t.alertWarn}`}>
+            Mã OTP đã được dùng để mở ngăn nhưng hệ thống chưa nhận tín hiệu đóng cửa. Nếu bạn chưa lấy được hàng, hãy nhờ nhân viên vận hành cấp lại mã.
           </div>
         )}
 
@@ -344,6 +353,7 @@ export default function ScreenS6OtpPickup({
                 disabled={isDisabled}
                 value={digit}
                 aria-label={`Chữ số OTP thứ ${index + 1}`}
+                onFocus={(e) => e.target.select()}
                 onChange={(e) => handleDigitChange(index, e.target.value)}
                 onKeyDown={(e) => handleKeyDown(index, e)}
                 className={`h-12 @2xl:h-16 w-full text-center font-mono-code text-xl @2xl:text-2xl font-bold focus:outline-none disabled:opacity-45 cursor-text transition-all ${t.otpInput}`}
@@ -364,7 +374,7 @@ export default function ScreenS6OtpPickup({
             <button
               type="button"
               onClick={handleResend}
-              disabled={submitting || activeDelivery.status !== 'READY'}
+              disabled={submitting || waitingForLocker || otpInfo?.used || activeDelivery.status !== 'READY'}
               className={`min-h-[48px] px-4 py-3 font-semibold text-sm inline-flex items-center justify-center gap-2 disabled:opacity-45 cursor-pointer ${t.secondaryBtn}`}
             >
               <RefreshCw className="w-4 h-4" aria-hidden="true" />

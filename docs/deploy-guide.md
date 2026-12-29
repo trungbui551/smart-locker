@@ -35,6 +35,7 @@ Tài liệu này hướng dẫn từng bước đưa toàn bộ hệ thống **S
    - `MQTT_USERNAME`: tài khoản EMQX Cloud của bạn
    - `MQTT_PASSWORD`: mật khẩu EMQX Cloud của bạn
    - `MQTT_TOPIC_PREFIX`: tiền tố topic có dấu `/` ở cuối (trùng 100% với `config.h` trên Wokwi)
+   - `APP_DEMO_PASSWORD`: mật khẩu riêng cho 4 tài khoản mẫu. Để trống thì vẫn là `Locker@123`, ai cũng đăng nhập được vào tài khoản `admin`.
    - *(Tùy chọn gửi Gmail thật)*: đổi `MAIL_MODE` thành `smtp`, điền `MAIL_USERNAME` và `MAIL_PASSWORD` (App Password 16 ký tự của Gmail).
 6. Bấm **Apply** và chờ khoảng 3–5 phút để Render build Docker image lần đầu.
 7. Khi trạng thái chuyển xanh **Live**, mở thử đường dẫn:
@@ -57,6 +58,7 @@ Tài liệu này hướng dẫn từng bước đưa toàn bộ hệ thống **S
    - **Environment Variables:** thêm 1 biến:
      - Name: `VITE_API_BASE_URL`
      - Value: `https://<ten-service-cua-ban>.onrender.com` *(không có dấu `/` ở cuối)*
+   - Nếu đã đặt `APP_DEMO_PASSWORD` ở Bước 2, thêm biến `VITE_SHOW_DEMO_LOGIN` = `false` để ẩn 4 nút đăng nhập nhanh (các nút này dùng mật khẩu mặc định).
 4. Bấm **Deploy** (chỉ mất ~30 giây).
 5. Lấy đường dẫn HTTPS Vercel cấp, ví dụ: `https://smart-locker-xxx.vercel.app`.
 
@@ -69,7 +71,7 @@ Tài liệu này hướng dẫn từng bước đưa toàn bộ hệ thống **S
    ```
    https://smart-locker-xxx.vercel.app,http://localhost:5173
    ```
-   *(Thay bằng đúng đường dẫn Vercel thật của bạn, không có dấu `/` ở cuối.)*
+   *(Thay bằng đúng đường dẫn Vercel thật của bạn, không có dấu `/` ở cuối. App Android và app Desktop luôn được cho phép sẵn, không cần thêm vào đây.)*
 3. Bấm **Save Changes** → Render tự khởi động lại trong ~30 giây.
 
 ---

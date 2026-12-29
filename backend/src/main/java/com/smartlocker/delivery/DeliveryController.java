@@ -16,7 +16,8 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * API đơn giao nhận: Shipper tạo đơn cấp ngăn; Người nhận chỉ xem đơn của chính mình.
+ * API đơn giao nhận: Shipper tạo đơn cấp ngăn, mở lại ngăn hoặc hủy đơn gửi dở;
+ * Người nhận chỉ xem đơn của chính mình.
  */
 @RestController
 @RequestMapping("/api/deliveries")
@@ -36,6 +37,16 @@ public class DeliveryController {
     ) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(deliveryService.allocateAndCreate(courier, request));
+    }
+
+    @PostMapping("/{id}/reopen")
+    public DeliveryDtos.DeliveryResponse reopen(@PathVariable Long id, @AuthenticationPrincipal User actor) {
+        return deliveryService.reopenForDropoff(id, actor);
+    }
+
+    @PostMapping("/{id}/cancel")
+    public DeliveryDtos.DeliveryResponse cancel(@PathVariable Long id, @AuthenticationPrincipal User actor) {
+        return deliveryService.cancelDropoff(id, actor);
     }
 
     @GetMapping("/my")

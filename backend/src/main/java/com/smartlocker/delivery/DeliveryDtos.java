@@ -15,7 +15,7 @@ public final class DeliveryDtos {
             @NotBlank(message = "Vui lòng chọn tủ khóa.")
             String lockerId,
 
-            @NotBlank(message = "Vui lòng nhập email hoặc tên đăng nhập người nhận.")
+            @NotBlank(message = "Vui lòng nhập số điện thoại, email hoặc tên đăng nhập người nhận.")
             String recipientIdentifier,
 
             @NotNull(message = "Vui lòng chọn kích cỡ hàng (SMALL, MEDIUM, LARGE).")
@@ -30,18 +30,16 @@ public final class DeliveryDtos {
             Integer compartmentNumber,
             CompartmentSize packageSize,
             String courierUsername,
+            String courierFullName,
             String recipientUsername,
             String recipientFullName,
             DeliveryStatus status,
             Instant createdAt,
             Instant expiresAt,
             Instant pickedUpAt,
+            // Lệnh mở ngăn bỏ hàng mới nhất (chỉ có khi đơn còn STORING) để giao diện theo dõi tiếp sau khi tải lại trang
             String correlationId
     ) {
-        public static DeliveryResponse from(Delivery d) {
-            return from(d, null);
-        }
-
         public static DeliveryResponse from(Delivery d, String correlationId) {
             return new DeliveryResponse(
                     d.getId(),
@@ -50,6 +48,7 @@ public final class DeliveryDtos {
                     d.getCompartment().getNumber(),
                     d.getPackageSize(),
                     d.getCourier().getUsername(),
+                    d.getCourier().getFullName(),
                     d.getRecipient().getUsername(),
                     d.getRecipient().getFullName(),
                     d.getStatus(),

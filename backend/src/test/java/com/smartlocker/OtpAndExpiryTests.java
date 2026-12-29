@@ -7,6 +7,7 @@ import com.smartlocker.delivery.Delivery;
 import com.smartlocker.delivery.DeliveryExpiryScheduler;
 import com.smartlocker.delivery.DeliveryRepository;
 import com.smartlocker.delivery.DeliveryStatus;
+import com.smartlocker.mqtt.MqttEventHandler;
 import com.smartlocker.otp.OtpCode;
 import com.smartlocker.otp.OtpCodeRepository;
 import org.junit.jupiter.api.Test;
@@ -57,6 +58,9 @@ class OtpAndExpiryTests {
 
     @Autowired
     private DeliveryExpiryScheduler expiryScheduler;
+
+    @Autowired
+    private MqttEventHandler mqttEventHandler;
 
     @Test
     void otpWorksOnceNeverStoredPlaintextAndRejectsReuse() throws Exception {
@@ -186,18 +190,21 @@ class OtpAndExpiryTests {
     }
 
     private long createAndMarkReady(String courierToken, String lockerId, String size) throws Exception {
+        mqttEventHandler.handleHeartbeat(lockerId);
         MvcResult created = mockMvc.perform(post("/api/deliveries")
                         .header("Authorization", "Bearer " + courierToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"lockerId\":\"" + lockerId + "\",\"recipientIdentifier\":\"recipient\",\"packageSize\":\"" + size + "\"}"))
                 .andExpect(status().isCreated())
                 .andReturn();
-        long id = objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asLong();
+        JsonNode json = objectMapper.readTree(created.getResponse().getContentAsString());
 
-        mockMvc.perform(post("/api/deliveries/" + id + "/ready")
-                        .header("Authorization", "Bearer " + courierToken))
-                .andExpect(status().isOk());
-        return id;
+        // Tủ báo mở cửa rồi đóng cửa -> đơn tự chuyển READY và có OTP
+        int number = json.get("compartmentNumber").asInt();
+        String correlationId = json.get("correlationId").asText();
+        mqttEventHandler.handleEvent(lockerId, "door_opened", number, correlationId);
+        mqttEventHandler.handleEvent(lockerId, "door_closed", number, correlationId);
+        return json.get("id").asLong();
     }
 
     private String login(String identifier, String password) throws Exception {
